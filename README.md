@@ -1,190 +1,93 @@
-<p align="center">
-  <img src="resources/webcom-icon.png" width="112" alt="WebCom logo">
-</p>
+# WebCom v3 — Windows + Linux
 
-<h1 align="center">WebCom v3</h1>
+This is the dual-platform WebCom v3 repository.
 
-<p align="center">
-  <strong>A native Windows browser built for a familiar experience, strong profile separation, useful power features, and disciplined resource use.</strong>
-</p>
+```text
+WebCom-v3/
+├── Windows/   # Win32 + Microsoft WebView2
+└── Linux/     # C++20 + Qt 6.11+ WebEngine
+```
 
-<p align="center">
-  <img alt="Version" src="https://img.shields.io/badge/version-v3%20%7C%203.0.0-2f81f7">
-  <img alt="Platform" src="https://img.shields.io/badge/platform-Windows%2010%2F11-0078d4">
-  <img alt="Language" src="https://img.shields.io/badge/C%2B%2B-20-00599c">
-  <img alt="Renderer" src="https://img.shields.io/badge/renderer-WebView2-0f9d58">
-  <img alt="Status" src="https://img.shields.io/badge/status-release%20candidate-f0a500">
-</p>
+Both folders use product version **WebCom v3 / 3.0.0**. Latest-62 is cumulative over the verified Latest-61 feature-parity source. Linux now has an opt-in real Qt WebEngine DOM/JavaScript acceptance mode, stronger private-profile isolation, bounded single-instance IPC, and audited unsigned QA packaging. All existing Windows source and the 141 shared portable model/test files are preserved.
 
----
+## Build
 
-## What is WebCom?
-
-WebCom is a Windows web browser written in **native C++20 / Win32** with **Microsoft Edge WebView2** for web rendering. The browser shell—tabs, toolbar, menus, bookmarks bar, profile controls, native pages, and supporting UX—is built by WebCom.
-
-The project is designed for people who want a familiar Chromium-style browsing experience with local profile separation, practical productivity tools, visible privacy/security controls, and measurable performance budgets.
-
-## Our goal
-
-WebCom aims to make everyday browsing feel **fast, familiar, transparent, and under the user's control** without turning the browser shell into another heavy web application.
-
-We focus on:
-
-- **Familiar UX** — straightforward navigation and Chrome-like interaction patterns.
-- **Native Windows feel** — Win32 UI where it improves responsiveness and integration.
-- **Profile isolation** — separate browsing contexts for work, personal use, testing, and more.
-- **Resource discipline** — avoid unnecessary hidden web processes and measure memory regressions.
-- **Security clarity** — visible connection state, site permissions, signed update verification, and fail-closed recovery paths.
-- **Useful power tools** — workspaces, vertical tabs, split view, Reader mode, capture tools, sessions, recovery, and extension diagnostics.
-
-## Features
-
-- Chrome-like native UI with destination-first WebView tab handoffs, buffered omnibox suggestion reveals, hidden-until-laid-out startup controls, effective profile/Windows/Remote-Desktop reduced-motion policy, live Windows High Contrast refresh, and per-monitor DPI-aware native chrome
-- Multiple profiles
-- Workspaces with live workspace cards directly on New Tab for one-click switching and creation
-- Vertical or horizontal tabs
-- Tab search
-- History and bookmarks
-- New Tab dashboard with native quick actions for History, Downloads, Bookmarks, and Saved Sessions plus deduplicated recent-site cards
-- Dedicated native **Passwords & Autofill** manager for profile-scoped save-password/autofill toggles and confirmation-gated clearing, with an explicit WebView2 credential-store privacy boundary
-- Cookie controls
-- Searchable **Privacy Manager** with live cookie-domain/cookie totals and permission-origin/rule totals, plus honest Ad Blocker on/off and paused-site state, while keeping per-domain Clear and per-origin Reset actions
-- Site permissions
-- SSL/security details
-- **Extensions v2** with native search, All/Enabled/Disabled/Needs-attention filters, live counts, unpacked-source health, enable/disable/reload/remove controls, and an explicit WebView2 compatibility boundary
-- Extension diagnostics
-- Reader mode
-- Native failed-page recovery surface with **Try again / Edit address / New Tab** controls that stay browser-owned even when a site fails to load
-- First-run **setup checklist** with live progress for Default browser, Bookmarks, Workspaces, and Update checks; all actions remain explicit and Windows keeps control of default-app selection
-- Split view
-- Page capture and annotation
-- Saved sessions
-- Persistent **Recently Closed** recovery across restarts (up to 20 entries) with workspace/group/pinned/keep-awake context; private/ephemeral tabs are never persisted
-- Crash recovery
-- Actionable native notifications for completed downloads and available updates; download completion can open the finished file and update availability opens the Updates page
-- Privacy-safe native **Report a Problem** page with a copyable report template, diagnostics/recovery export actions, data-folder access, and an explicit no-automatic-upload boundary
-- Opt-in background update checks on a persisted six-hour cadence, optional automatic **verified** installer downloads, and scope-preserving user-triggered install/rollback; installer launch is never silent (per-user stays non-elevated, per-machine requires administrator approval)
-- Post-release incident response with approved last-known-good rollback validation and non-destructive withdrawal evidence
-- Verified rollback support
-- Stable/Beta channels
-- Accessibility support with custom tab-strip MSAA semantics plus a native-client MSAA bridge for painted browser-page actions: visible actions expose push-button roles, accessible names, screen bounds, hit testing, focus events and default activation while WebCom preserves the standard Win32 child-control tree; keyboard focus rings, live Windows High Contrast composition, and effective Windows/profile reduced motion remain supported
-- Memory regression checks with a native **Performance snapshot** that separates WebCom host vs WebView2 process-group memory and a repeatable Windows scenario script that can emit CSV/JSON artifacts
-- Native **About WebCom** page with version, WebView2 Runtime, release channel, default-browser state, active profile, sleep policy, and direct links to updates/default apps/performance/diagnostics/data folder
-- Downloads v2: original-source actions, bounded **Retry failed**, and automatic cleanup of completed download-history entries older than 30 days without deleting downloaded files
-- Per-profile automatic tab-sleep timing: **1 / 5 / 15 / 30 minutes / Never**, plus a bounded exact-host **Never sleep these sites** list; both live in the separate performance preference file so older session/state files remain compatible
-- Adaptive performance polling follows the selected sleep policy: **10s / 30s / 60s / 60s / off** for 1m / 5m / 15m / 30m / Never, reducing idle timer wakeups when aggressive sleeping is not requested
-- Cold-start I/O keeps persisted **Downloads, Site Permissions, Saved Sessions, and unpacked-extension source metadata/scans** off the ordinary browser constructor path; each bounded store loads before its first read/write surface so existing data cannot be overwritten by an empty lazy state
-
-## Quick start
-
-### Build from source
-
-1. Use **Windows 10 or Windows 11 x64**.
-2. Install **Visual Studio 2022 Build Tools** with **Desktop development with C++**, a Windows SDK, CMake, and Ninja.
-3. Clone or extract the repository into a normal writable folder.
-4. Run:
+Windows:
 
 ```bat
+cd Windows
 build.cmd
 ```
 
-5. After the build succeeds, run:
+Linux:
 
-```bat
-run.cmd
+```bash
+cd Linux
+./build.sh
 ```
 
-The packaged browser is created at:
+## Latest-62 native acceptance
 
-```text
-dist\WebCom\WebCom.exe
+The Linux CI build now runs a real X11/Xvfb smoke of the native Qt WebEngine browser. The smoke uses an isolated off-the-record profile, checks actual DOM and JavaScript execution, records process-tree RSS, emits JSON evidence, and fails instead of pretending a successful process start proves rendering.
+
+```bash
+# Run after compiling the native Qt 6.11+ target, with an available X11 server:
+xvfb-run -a python3 Linux/scripts/test-native-acceptance.py \
+  --binary Linux/build/webcom --platform xcb --report Linux/native-acceptance-x11.json
+
+# Run in an existing Wayland session using its compositor:
+python3 Linux/scripts/test-native-acceptance.py \
+  --binary Linux/build/webcom --platform wayland --report Linux/native-acceptance-wayland.json
 ```
 
-For complete setup, build options, clean-build instructions, and troubleshooting, see **[HOW_TO_BUILD.md](HOW_TO_BUILD.md)**.
+The acceptance runner never disables the Chromium sandbox. Private windows cannot read normal saved browser state or opt into persistent profile storage. Native binaries and public installers still need physical Windows/Linux desktop acceptance, privacy tests and final signing before release.
 
-## Repository map
+## Latest-58 productivity parity
 
-| Path | Purpose |
-| --- | --- |
-| `src/` | Browser shell, Win32 UI, WebView2 integration, feature models |
-| `tests/` | Portable model tests and native Windows UI regression tests |
-| `tools/` | Source preflight checks for known MSVC/WebView2 failure classes |
-| `scripts/` | Build, SDK restore, memory measurement, release/update tooling |
-| `resources/` | Icons and Windows resources |
-| `docs/` | Architecture, features, validation, roadmap, release notes |
-| `.github/workflows/` | Windows and portable CI builds |
+Linux now includes browser-quality tab search, reopen-closed-tab recovery, a full tab context menu (duplicate/pin/keep-awake/mute/workspace/bulk-close), Ctrl+L, find-in-page, zoom and PDF export. Windows now has matching Close other tabs / Close tabs to the right actions with pinned/downloading-tab protection.
 
-## Build philosophy
+Root tooling:
 
-The Windows build runs a dedicated **MSVC source preflight before the main browser compile**. This catches known Windows-only failure patterns early, including COM/WebView2 interface mistakes, Win32 type ambiguity, and command identifiers that can collide with member-function names.
+```bash
+python3 check-host-parity.py
+python3 sync-shared.py        # check only
+python3 sync-shared.py --write
+python3 validate-repo.py --quick
+python3 validate-repo.py
+```
 
-Portable C++ models are also tested independently with non-Windows compilers. Native Win32/WebView2 behavior still requires a real Windows acceptance run before a public binary is considered release-ready.
+`host-feature-contract.json` currently enforces 25 major product-feature contracts across both native hosts.
 
-Latest-43 makes the native MSVC browser and Windows UI harness **warnings-as-errors by default** (`/W4 /WX`). Third-party/system angle-bracket headers are treated as external at warning level 0 so the release policy targets WebCom-owned code. `build.cmd -AllowCompilerWarnings` exists only for diagnosis and is explicitly not release-signoff safe; the Windows acceptance runner still scans repository-source warning lines after the build.
+## Latest-59 launch & recovery parity
 
-Latest-44 adds a strict **build-package integrity gate** before portable ZIP creation and before/after executable signing. It verifies PE architecture, Windows version metadata, bundled blocker assets, source-manifest freshness, absence of compiler/debug artifacts, release trust inputs, and signed executable identity. Release Candidate fresh-install QA then proves the installer contains that exact signed `WebCom.exe`.
-Latest-45 extends that chain to the build inputs: `dependencies.lock.json` pins the WebView2 SDK source/version, public releases require the downloaded NuGet package SHA-512 to match official NuGet catalog metadata, and the release flow emits an SPDX 2.3 SBOM plus `webcom-release-provenance-v1` tying source, dependency, signed executable, installer, and update-manifest hashes together.
-The consolidated public-release pass adds fail-closed Win32 process mitigations, PE hardening verification, least-privilege installer defaults, signed Inno Setup/uninstaller handling, ASan/UBSan CI, public privacy/security/support/contributor policies, and `Approve-PublicRelease.ps1`. That last gate requires the exact Windows-approved RC, public operational URLs, explicit licensing mode, and creates `PUBLIC-RELEASE.json` plus `PUBLIC-RELEASE-SHA256SUMS.txt`; it never uploads artifacts itself.
+Linux now handles `%U` HTTP/HTTPS desktop launches, forwards later normal launches to the existing process through a user-scoped local IPC channel, protects profile data with `QLockFile`, and refuses a second normal writer when forwarding is unavailable. First-run Welcome, crash evidence, Recovery/Diagnostics and recovery-report export now use the same portable onboarding/runtime/reliability models as Windows. Default-browser changes are explicit user actions; installation never silently changes desktop associations.
 
-For release-candidate Windows builds, `scripts/Test-WindowsAcceptance.ps1` performs the clean MSVC/runtime gate. Latest-39 adds `scripts/Test-ReleaseCandidate.ps1`, which combines that result with signed release-matrix verification, signed fresh-install/runtime/uninstall QA, the default 300 MiB one-tab memory target, and optional previous-to-current installer upgrade/profile-compatibility testing. Signed artifacts are not considered approved merely because they were generated.
+`Linux/scripts/test-host-source.py` is registered in CTest and protects these host-level invariants even on systems that do not have the Qt WebEngine SDK. `host-feature-contract.json` now enforces 25 major cross-platform host contracts.
 
-## Browser engine and extension scope
+## Latest-60 bookmarks & data portability
 
-WebCom uses the **Microsoft Edge WebView2 Runtime** to render web content. WebCom is not a Chromium fork and does not claim full Chrome browser-API compatibility.
+Linux gained a full native bookmark manager with search, edit, move/delete, nested folders, Netscape HTML import/export and first-run import guidance. Windows and Linux use the same `MergeImportedBookmarks` model helper, so duplicate handling, nested-folder preservation and the 100-bookmark profile limit cannot drift by platform.
 
-Unpacked extensions are supported through WebView2's extension APIs where the runtime supports their behavior. Direct Chrome Web Store installation, Chrome Sync, and browser-owned Chrome toolbar/popup UI are not emulated.
+## Latest-61 history & recovery manager
 
-### WebCom Ad Blocker
+Linux now exposes a native History manager with shared-model search, per-entry delete/open, delete matching search results, whole-host cleanup and five time-range cleanup choices. Recently Closed has its own tab with reopen, remove-entry and clear-all controls. These actions use the same portable `HistoryMatches`, `DeleteHistoryMatches`, `DeleteHistoryRange`, `HistoryHost` and `DeleteHistoryHost` logic as Windows.
 
-Ad blocking turns on automatically when a normal profile opens its first web page. WebCom keeps the bundled files in its writable application-data folder. Open **Extensions → WebCom Ad Blocker → Turn off / Turn on** to change the global setting for that profile. The choice survives restarts and bundled blocker updates. Incognito uses its separate WebView2 context and currently has no bundled blocker.
+## Parity
 
-**Ad Blocker v2 adds real per-site controls.** Open the site-information shield on an HTTP(S) page and choose **Pause ad blocking on this site** / **Resume ad blocking on this site**. WebCom stores up to 64 validated host exceptions per profile, regenerates the bundled extension's DNR initiator exclusions plus the matching cosmetic/YouTube bypass config, reloads the bundled extension, and reloads the active page. Extensions shows the saved exception count and provides **Clear sites**. Profile deletion removes the exception store.
+Run:
 
-The extension blocks requests to common ad networks and hides common ad slots. On YouTube it also filters player ad data and presses the player's skip button when one becomes available. YouTube playback and coverage can vary as the site changes. A paused site bypasses network, cosmetic, and YouTube-helper filtering from the bundled blocker. WebCom still does not claim Chrome Web Store compatibility or browser-owned Chrome toolbar/popup support.
+```bash
+cd Linux
+python3 scripts/check-parity.py
+```
 
-## Versioning
+The parity gate compares every copied portable model/test against the Windows source and fails on drift. See `Linux/docs/FEATURE-PARITY.md` for the engine-boundary matrix.
 
-- **WebCom v1** represents the early development line through the v0.5-era builds.
-- **WebCom v2** represents the v0.5-to-v0.8 development line.
-- **WebCom v3** is the current product generation. Public packages and documentation use **v3**; machine-readable semantic versioning uses **3.0.0**.
+## Product direction
 
-Internal persistence/update schema numbers are intentionally independent from the product generation so older profiles and signed update metadata remain compatible.
+Windows uses the Win32/WebView2 host. Linux uses a native C++20 Qt WebEngine application. Qt 6.11 provides a Chromium 140 engine, persistent profiles, downloads/cookies/permissions/request interception, and per-profile Manifest V3 extension management.
 
-## Project status
 
-**WebCom v3 is Release Candidate source.** The source-side public-release hardening is consolidated: warning-clean MSVC policy, process/PE mitigations, accessibility/DPI guards, least-privilege signed installation, safe uninstall, exact package identity, locked/verified WebView2 supply chain, SPDX/provenance evidence, sanitizer CI, public privacy/security policies, a final public-release promotion gate, and post-release incident/withdrawal evidence tooling. A binary is **not** a public release until the exact signed installer passes the real Windows RC and final promotion gate. Latest-47 adds `Invoke-PublicRelease.ps1` to run build → RC → approval → evidence in one elevated Windows workflow; Latest-48 adds `Test-RollbackCandidate.ps1` and `Prepare-ReleaseWithdrawal.ps1` so a published release can be withdrawn or a previously approved last-known-good release can be prepared for manual restoration without bypassing publisher/version policy. `Test-PublishedRelease.ps1` separately verifies the exact manifest/installer and public HTTPS pages after manual publication.
+## Validation status
 
-## Documentation
-
-- **[Build and run WebCom](HOW_TO_BUILD.md)**
-- **[Architecture](docs/ARCHITECTURE.md)**
-- **[Features](docs/FEATURES.md)**
-- **[Release notes](docs/RELEASE-NOTES.md)**
-- **[Roadmap](docs/ROADMAP.md)**
-- **[Validation](docs/VALIDATION.md)**
-- **[Windows memory acceptance](docs/MEMORY-ACCEPTANCE.md)**
-- **[Windows release acceptance](docs/WINDOWS-ACCEPTANCE.md)**
-- **[Update installation security](docs/UPDATE-INSTALL-SECURITY.md)**
-- **[Background updates](docs/BACKGROUND-UPDATES.md)**
-- **[MSVC build regression notes](docs/MSVC-BUILD-REGRESSION.md)**
-- **[Release Candidate gate](docs/RELEASE-CANDIDATE.md)**
-- **[Build-package integrity](docs/BUILD-PACKAGE-INTEGRITY.md)**
-- **[Supply chain & provenance](docs/SUPPLY-CHAIN.md)**
-- **[Public release gate](docs/PUBLIC-RELEASE.md)**
-- **[Publication and post-release verification](docs/POST-RELEASE.md)**
-- **[Release incident response](docs/INCIDENT-RESPONSE.md)**
-- **[Public release checklist](docs/PUBLIC-RELEASE-CHECKLIST.md)**
-- **[Privacy](PRIVACY.md)**
-- **[Security policy](SECURITY.md)**
-- **[Support](SUPPORT.md)**
-- **[Contributing](CONTRIBUTING.md)**
-- **[Community conduct](CODE_OF_CONDUCT.md)**
-
-## Contributing
-
-Build WebCom locally, keep changes focused, run the available tests, and include the first meaningful compiler/linker error from `build-last.log` when reporting Windows build failures.
-
----
-
-<p align="center"><strong>WebCom v3 — native browsing, practical controls, measurable performance.</strong></p>
-
+Portable Windows/Linux model tests and parity are validated in this source snapshot. The native Linux Qt WebEngine host requires the repository's Qt 6.11.3 CI/native Linux acceptance before a Linux binary is published; see `Linux/docs/VALIDATION.md`.

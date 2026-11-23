@@ -1,0 +1,22 @@
+name: Feature request
+description: Suggest a WebCom product or usability improvement.
+title: "[Feature] "
+labels: [enhancement]
+body:
+  - type: textarea
+    id: problem
+    attributes:
+      label: Problem or use case
+    validations:
+      required: true
+  - type: textarea
+    id: proposal
+    attributes:
+      label: Proposed behavior
+    validations:
+      required: true
+  - type: textarea
+    id: security
+    attributes:
+      label: Security/privacy considerations
+      description: Note any new network access, stored data, credentials, permissions, or external integrations involved.

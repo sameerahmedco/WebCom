@@ -1,0 +1,295 @@
+{
+  "schema": "webcom-v3-host-feature-contract-v1",
+  "product_version": "3.0.0",
+  "features": [
+    {
+      "id": "tab_search",
+      "windows_tokens": [
+        "Search tabs...",
+        "ShowTabSearch"
+      ],
+      "linux_tokens": [
+        "showTabSearch()",
+        "Ctrl+Shift+A"
+      ]
+    },
+    {
+      "id": "reopen_closed_tab",
+      "windows_tokens": [
+        "ReopenTab",
+        "Ctrl+Shift+T"
+      ],
+      "linux_tokens": [
+        "reopenClosedTab()",
+        "Ctrl+Shift+T"
+      ]
+    },
+    {
+      "id": "duplicate_tab",
+      "windows_tokens": [
+        "DuplicateTab",
+        "Duplicate tab"
+      ],
+      "linux_tokens": [
+        "duplicateTab(int index",
+        "Duplicate tab"
+      ]
+    },
+    {
+      "id": "pin_tab",
+      "windows_tokens": [
+        "PinTab",
+        "Pin tab"
+      ],
+      "linux_tokens": [
+        "togglePinTab(int index",
+        "Pin tab"
+      ]
+    },
+    {
+      "id": "keep_awake",
+      "windows_tokens": [
+        "protected_from_sleep",
+        "keep_awake"
+      ],
+      "linux_tokens": [
+        "toggleKeepAwakeTab",
+        "Keep tab awake"
+      ]
+    },
+    {
+      "id": "mute_tab",
+      "windows_tokens": [
+        "MuteTab",
+        "Mute tab"
+      ],
+      "linux_tokens": [
+        "toggleMuteTab",
+        "Mute tab"
+      ]
+    },
+    {
+      "id": "move_to_workspace",
+      "windows_tokens": [
+        "Move to workspace",
+        "workspace"
+      ],
+      "linux_tokens": [
+        "moveTabToWorkspace",
+        "Move to workspace"
+      ]
+    },
+    {
+      "id": "close_other_tabs",
+      "windows_tokens": [
+        "Close other tabs"
+      ],
+      "linux_tokens": [
+        "closeOtherTabs",
+        "Close other tabs"
+      ]
+    },
+    {
+      "id": "find_in_page",
+      "windows_tokens": [
+        "SearchInPage",
+        "Find in page"
+      ],
+      "linux_tokens": [
+        "findInPage()",
+        "Find in page"
+      ]
+    },
+    {
+      "id": "zoom_controls",
+      "windows_tokens": [
+        "ZoomIn",
+        "ZoomOut",
+        "ZoomReset"
+      ],
+      "linux_tokens": [
+        "zoomIn()",
+        "zoomOut()",
+        "zoomReset()"
+      ]
+    },
+    {
+      "id": "page_pdf_print",
+      "windows_tokens": [
+        "PrintPage",
+        "Print..."
+      ],
+      "linux_tokens": [
+        "savePagePdf()",
+        "printToPdf"
+      ]
+    },
+    {
+      "id": "reader_mode",
+      "windows_tokens": [
+        "ReaderMode",
+        "Reader mode"
+      ],
+      "linux_tokens": [
+        "readerMode()",
+        "Reader mode"
+      ]
+    },
+    {
+      "id": "split_view",
+      "windows_tokens": [
+        "SplitView",
+        "Split view"
+      ],
+      "linux_tokens": [
+        "openSplitView()",
+        "Split view"
+      ]
+    },
+    {
+      "id": "privacy_manager",
+      "windows_tokens": [
+        "PrivacyManager",
+        "webcom:privacy"
+      ],
+      "linux_tokens": [
+        "showPrivacy()",
+        "webcom:privacy"
+      ]
+    },
+    {
+      "id": "profile_backup",
+      "windows_tokens": [
+        "ExportProfileBackupCmd",
+        "RestoreProfileBackupCmd"
+      ],
+      "linux_tokens": [
+        "exportProfileBackup(bool",
+        "restoreProfileBackup()"
+      ]
+    },
+    {
+      "id": "extensions",
+      "windows_tokens": [
+        "ExtensionsPage",
+        "ExtensionsLoadUnpacked"
+      ],
+      "linux_tokens": [
+        "showExtensions()",
+        "installExtension()"
+      ]
+    },
+    {
+      "id": "updates",
+      "windows_tokens": [
+        "CheckForUpdates",
+        "StartUpdateCheck"
+      ],
+      "linux_tokens": [
+        "checkForUpdates()",
+        "WEBCOM_LINUX_RELEASE"
+      ]
+    },
+    {
+      "id": "first_run_onboarding",
+      "windows_tokens": [
+        "WelcomePage",
+        "BuildOnboardingProgress"
+      ],
+      "linux_tokens": [
+        "webcom:welcome",
+        "BuildOnboardingProgress"
+      ]
+    },
+    {
+      "id": "crash_recovery",
+      "windows_tokens": [
+        "BeginRuntimeSession",
+        "webcom:recovery"
+      ],
+      "linux_tokens": [
+        "BeginRuntimeSession",
+        "webcom:recovery"
+      ]
+    },
+    {
+      "id": "recovery_diagnostics",
+      "windows_tokens": [
+        "ExportRecoveryReport",
+        "ReadRuntimeLogBundleText"
+      ],
+      "linux_tokens": [
+        "exportRecoveryReport",
+        "ReadRuntimeLogBundleText"
+      ]
+    },
+    {
+      "id": "default_browser",
+      "windows_tokens": [
+        "IsDefaultBrowserNow",
+        "OpenDefaultApps"
+      ],
+      "linux_tokens": [
+        "RequestDefaultBrowser",
+        "xdg-settings"
+      ]
+    },
+    {
+      "id": "external_url_handler",
+      "windows_tokens": [
+        "CommandLineToArgvW",
+        "--private",
+        "OpenProfile"
+      ],
+      "linux_tokens": [
+        "startupUrls",
+        "Exec=webcom %U",
+        "--private"
+      ]
+    },
+    {
+      "id": "single_instance",
+      "windows_tokens": [
+        "CreateMutexW",
+        "WM_COPYDATA"
+      ],
+      "linux_tokens": [
+        "QLockFile instanceLock",
+        "QLocalServer::UserAccessOption",
+        "ForwardToExisting"
+      ]
+    },
+    {
+      "id": "bookmark_manager",
+      "windows_tokens": [
+        "ImportBookmarksFromFile",
+        "ExportBookmarksToFile",
+        "MergeImportedBookmarks",
+        "NewBookmarkFolder"
+      ],
+      "linux_tokens": [
+        "showBookmarkManager()",
+        "importBookmarks()",
+        "exportBookmarks()",
+        "RenameBookmarkFolderPath",
+        "Remove empty folder"
+      ]
+    },
+    {
+      "id": "history_manager",
+      "windows_tokens": [
+        "DeleteHistoryMatches",
+        "DeleteHistoryRange",
+        "DeleteHistoryHost",
+        "InternalPage::History"
+      ],
+      "linux_tokens": [
+        "showHistoryManager()",
+        "DeleteHistoryMatches",
+        "DeleteHistoryRange",
+        "DeleteHistoryHost",
+        "Recently Closed"
+      ]
+    }
+  ]
+}

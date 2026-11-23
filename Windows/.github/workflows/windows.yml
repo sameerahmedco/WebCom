@@ -1,0 +1,89 @@
+name: WebCom validation
+
+on:
+  push:
+  pull_request:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: webcom-${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  windows-x64:
+    runs-on: windows-2022
+    timeout-minutes: 25
+    env:
+      WEBCOM_UI_CAPTURE_DIR: ${{ github.workspace }}/build/windows-ui-captures
+    steps:
+      - name: Check out source
+        uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - name: Build, run portable and native Windows UI tests, and package
+        shell: powershell
+        run: .\scripts\Build.ps1 -Configuration Release -Architecture x64
+      - name: Upload Windows UI captures and test logs
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: WebCom-v3-Windows-test-evidence
+          path: |
+            build/windows-ui-captures/
+            build/**/Testing/Temporary/LastTest.log
+          if-no-files-found: warn
+          retention-days: 14
+      - name: Upload portable Windows build
+        uses: actions/upload-artifact@v4
+        with:
+          name: WebCom-v3-Windows-x64
+          path: dist/WebCom-v3-Windows-x64.zip
+          if-no-files-found: error
+          retention-days: 14
+
+  portable-core:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - name: Check out source
+        uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - name: Configure
+        run: cmake -S . -B build/core -DWEBCOM_BUILD_APP=OFF -DBUILD_TESTING=ON
+      - name: Build
+        run: cmake --build build/core --parallel
+      - name: Test
+        run: ctest --test-dir build/core --output-on-failure
+      - name: Blocker script tests
+        run: node --test tests/ad_blocker_tests.cjs
+
+  portable-sanitizers:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    env:
+      ASAN_OPTIONS: detect_leaks=1:halt_on_error=1:strict_string_checks=1
+      UBSAN_OPTIONS: halt_on_error=1:print_stacktrace=1
+    steps:
+      - name: Check out source
+        uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - name: Configure ASan + UBSan
+        env:
+          CC: clang
+          CXX: clang++
+        run: >-
+          cmake -S . -B build/sanitizers
+          -DWEBCOM_BUILD_APP=OFF
+          -DBUILD_TESTING=ON
+          -DCMAKE_BUILD_TYPE=RelWithDebInfo
+          -DCMAKE_CXX_FLAGS="-fsanitize=address,undefined -fno-omit-frame-pointer"
+          -DCMAKE_EXE_LINKER_FLAGS="-fsanitize=address,undefined"
+      - name: Build
+        run: cmake --build build/sanitizers --parallel
+      - name: Test under sanitizers
+        run: ctest --test-dir build/sanitizers --output-on-failure

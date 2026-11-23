@@ -1,0 +1,9 @@
+html:not([data-webcom-adblock-off]) ytd-ad-slot-renderer,
+html:not([data-webcom-adblock-off]) ytd-display-ad-renderer,
+html:not([data-webcom-adblock-off]) ytd-in-feed-ad-layout-renderer,
+html:not([data-webcom-adblock-off]) ytd-promoted-sparkles-web-renderer,
+html:not([data-webcom-adblock-off]) ytd-promoted-sparkles-text-search-renderer,
+html:not([data-webcom-adblock-off]) ytd-action-companion-ad-renderer,
+html:not([data-webcom-adblock-off]) ytm-promoted-sparkles-web-renderer {
+  display: none !important;
+}

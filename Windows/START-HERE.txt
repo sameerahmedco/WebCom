@@ -1,0 +1,48 @@
+WebCom v3 for Windows
+
+IMPORTANT: build from this v3 folder. Do not point build.cmd at an older v2/0.8 source extraction.
+
+NEW CONTRIBUTORS / GITHUB USERS
+1. Read README.md
+2. Read HOW_TO_BUILD.md
+3. Install Visual Studio 2022 C++ Build Tools + Windows SDK + CMake/Ninja
+4. Run build.cmd
+5. Run run.cmd after the build succeeds
+
+QUICK OUTPUT
+dist\WebCom\WebCom.exe
+
+BUILD HELP
+Every build writes build-last.log. If compilation fails, report the first compiler/linker error block from that file.
+
+PROJECT STATUS
+WebCom v3 is Release Candidate source for a native C++20/Win32 browser using Microsoft Edge WebView2 for web rendering.
+See docs/PUBLIC-RELEASE.md and docs/PUBLIC-RELEASE-CHECKLIST.md for release acceptance.
+
+RELEASE CANDIDATE:
+Before publishing a signed WebCom v3 installer, run scripts\Test-ReleaseCandidate.ps1 against that exact installer and its matching manifest. See docs\RELEASE-CANDIDATE.md. Do not silently skip previous-version upgrade QA; provide -PreviousInstaller or explicitly use -NoPreviousSignedBuild when no prior signed release exists.
+MSVC WARNING POLICY:
+Normal build.cmd runs treat WebCom-owned MSVC warnings as errors. Use -AllowCompilerWarnings only for diagnosis; never use it for Release Candidate/public-release sign-off.
+
+
+PACKAGE INTEGRITY:
+Latest-44 verifies every staged Windows package before ZIP creation. Signed release builds additionally produce signed-dist-verification.json, which must remain beside the installer for Release Candidate sign-off. The RC gate confirms the installer contains the exact signed WebCom.exe that passed staged-package verification. See docs\BUILD-PACKAGE-INTEGRITY.md.
+
+SUPPLY CHAIN:
+Latest-45 pins the WebView2 SDK in dependencies.lock.json. Public/signed builds require official NuGet SHA-512 verification and generate release-provenance.json plus webcom.spdx.json. Keep both beside the signed installer for Release Candidate sign-off. See docs\SUPPLY-CHAIN.md.
+
+
+PUBLIC RELEASE PROMOTION:
+Use the Latest-53 Launch Candidate flow in docs\LAUNCH-READINESS.md: validate release-config.json, prepare the exact signed RC, complete candidate-bound manual acceptance, then finalize the same candidate without rebuilding. Only PUBLIC-RELEASE.json marks the exact signed Stable artifacts approved for publication. No release command uploads anything automatically.
+PUBLIC RELEASE OPERATIONS (LATEST-47):
+Use scripts\Invoke-PublicRelease.ps1 from elevated Windows PowerShell to run build -> mandatory RC -> approval -> evidence in one fail-closed flow. It does not upload anything. After manually publishing the approved installer/Stable manifest, run scripts\Test-PublishedRelease.ps1 and archive its checksummed health report. See docs\POST-RELEASE.md.
+PROFILE DATA PORTABILITY (LATEST-52):
+Profiles can be exported to `.webcom-backup` and restored into a new profile. Full vs privacy-light export controls browsing-activity metadata. Passwords, cookies, WebView2 site storage/cache, extension source paths/binaries and downloaded files are never backed up. See docs\PROFILE-BACKUP.md.
+
+LATEST-53 LAUNCH CANDIDATE:
+Copy release-config.example.json, run scripts\Test-LaunchEnvironment.ps1, then scripts\Invoke-ConfiguredLaunch.ps1 -PrepareOnly. After manually testing the exact signed candidate, record scripts\New-ManualAcceptanceReport.ps1 and finalize with scripts\Invoke-ConfiguredLaunch.ps1 -UseExistingCandidate -ManualAcceptanceReport <report>. Stable approval cannot be emitted without both reports. See docs\LAUNCH-READINESS.md.
+LATEST-55 PRIVACY CLEANUP:
+Privacy Manager now provides category-selective time-ranged browsing-data cleanup. Password/autofill/download-history categories are off by default, downloaded files are never deleted, and WebCom-owned history/recovery metadata is removed only after WebView2 engine cleanup succeeds. Real Windows acceptance must include -PrivacyCleanupPassed.
+
+LATEST-56 PUBLISH LIVE:
+After final `PUBLIC-RELEASE.json` approval, create `scripts\New-PublicationBundle.ps1`, verify it against the private approval, publish installer/release assets first, publish the exact approved Stable manifest last, then run `scripts\Test-PublishedRelease.ps1`. Optional GitHub publishing uses `scripts\Publish-GitHubRelease.ps1` draft-first and requires an existing exact `v<version>` tag. See docs\PUBLISH-LIVE.md.

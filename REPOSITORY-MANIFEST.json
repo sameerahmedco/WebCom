@@ -1,0 +1,45 @@
+{
+  "schema": "webcom-v3-dual-platform-repository-v1",
+  "product": "WebCom v3",
+  "version": "3.0.0",
+  "source_snapshot": "Latest-62",
+  "platforms": {
+    "Windows": {
+      "host": "C++20 / Win32 / Microsoft Edge WebView2",
+      "base": "Latest-61 cumulative Windows host (unchanged in Latest-62)",
+      "directory": "Windows"
+    },
+    "Linux": {
+      "host": "C++20 / Qt 6.11+ / Qt WebEngine",
+      "directory": "Linux"
+    }
+  },
+  "shared_contract": {
+    "portable_source_test_files_compared": 141,
+    "byte_identical": true,
+    "feature_contract": "feature-contract.json",
+    "host_feature_contract": "host-feature-contract.json",
+    "host_feature_contracts_passed": "25/25"
+  },
+  "validation": {
+    "windows_portable_ctest": "45/45 passed (Latest-62 source tree)",
+    "windows_source_preflight": "1094/1094 passed (unchanged Windows host)",
+    "linux_gcc_portable_parity_ctest": "48/48 passed (Latest-62)",
+    "linux_clang_portable_parity_ctest": "46/46 passed on Latest-61; not re-run on Latest-62",
+    "linux_asan_ubsan_portable_parity_ctest": "46/46 passed on Latest-61; not re-run on Latest-62",
+    "adblock_youtube_tests": "8/8 passed (Latest-62 source tree)",
+    "native_linux_qt_build": "NOT RUN locally - Qt 6.11.3 CI build+Xvfb smoke required",
+    "host_feature_contract": "25/25 passed",
+    "shared_sync": "141/141 byte-identical",
+    "linux_host_source_preflight": "75/75 passed",
+    "source_hash_manifest_files": "455/455 (Latest-62)",
+    "bookmark_model_checks": "72/72 per platform",
+    "portable_behavioral_checks": "1279",
+    "linux_x11_native_acceptance": "CI gate added; execution required",
+    "linux_wayland_native_acceptance": "manual real-compositor acceptance required",
+    "windows_signed_runtime_acceptance": "Windows/MSVC/WebView2 environment required",
+    "linux_native_runner_tests": "10/10 passed (included in 48 Linux CTests)",
+    "linux_tarball_audit_tests": "6/6 passed (included in 48 Linux CTests)",
+    "linux_tarball_package": "no real Qt binary available here; packaging/auditor integrated in CI"
+  }
+}

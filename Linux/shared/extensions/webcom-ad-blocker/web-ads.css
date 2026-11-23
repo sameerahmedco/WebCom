@@ -1,0 +1,4 @@
+html:not([data-webcom-adblock-off]) ins.adsbygoogle,
+html:not([data-webcom-adblock-off]) [id^="div-gpt-ad-"] {
+  display: none !important;
+}
