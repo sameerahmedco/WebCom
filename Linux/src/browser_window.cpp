@@ -3,7 +3,10 @@
 #include "profile_runtime.h"
 #include "adblock_interceptor.h"
 #include "linux_storage.h"
+#include "safe_user_export.h"
 #include "linux_desktop_integration.h"
+#include "update_signature.h"
+#include "download_safety_policy.h"
 #include "onboarding_model.h"
 #include "runtime_log.h"
 #include "reliability_report_model.h"
@@ -57,13 +60,19 @@
 #include <QNetworkRequest>
 #include <QCryptographicHash>
 #include <QSaveFile>
+#include <QBuffer>
+#include <QPointer>
 #include <QProcess>
 #include <QVersionNumber>
 #include <algorithm>
 #include <fstream>
 #include <sstream>
+#include <memory>
 
 using namespace webcom;
+#ifndef WEBCOM_LINUX_UPDATE_PUBKEY_HEX
+#define WEBCOM_LINUX_UPDATE_PUBKEY_HEX ""
+#endif
 namespace {
 QString Q(const std::string& v){return QString::fromUtf8(v);}std::string S(const QString& v){return v.toUtf8().toStdString();}
 std::wstring W(const QString& v){return v.toStdWString();}
@@ -71,7 +80,7 @@ quint64 NowMs(){return static_cast<quint64>(QDateTime::currentMSecsSinceEpoch())
 QString LowerProfile(QString s){return s.toLower();}
 }
 
-BrowserWindow::BrowserWindow(bool privateMode,QWidget* parent):QMainWindow(parent),root_(webcom::linuxhost::DataRoot()),privateMode_(privateMode){
+BrowserWindow::BrowserWindow(bool privateMode,QWidget* parent):QMainWindow(parent),root_(privateMode?std::filesystem::path{}:webcom::linuxhost::DataRoot()),privateMode_(privateMode){
     // Private windows must not read saved normal-profile metadata or start a
     // writable normal profile session. They get a fresh in-memory default state.
     if(!privateMode_){
@@ -88,9 +97,15 @@ BrowserWindow::BrowserWindow(bool privateMode,QWidget* parent):QMainWindow(paren
         else if(firstRunWelcomePending_){createTab(QStringLiteral("webcom:welcome"),true);std::string ignored;SaveOnboardingState(root_,{true},&ignored);firstRunWelcomePending_=false;}
         else if(stateRecovered_)statusBar()->showMessage("Recovered WebCom profile metadata from the last validated generation.",8000);
     }
-    resize(1280,820);setMinimumSize(760,520);setWindowTitle(privateMode_?"WebCom Private":"WebCom v3");
+    resize(1280,820);setMinimumSize(760,520);setWindowTitle(privateMode_?"WebCom Private":"WebCom");
 }
-BrowserWindow::~BrowserWindow(){if(!privateMode_){saveState();recordCleanShutdown();}}
+BrowserWindow::~BrowserWindow(){
+    if(!privateMode_){saveState();recordCleanShutdown();}
+    // Owned renderers must be gone BEFORE the WebEngine profile is destroyed;
+    // otherwise shutdown/profile changes may crash or keep Chromium processes alive.
+    releaseWebEngineViews();
+    runtime_.reset();
+}
 QString BrowserWindow::appDataPath() const{return QString::fromStdString(root_.string());}
 QWebEngineView* BrowserWindow::currentView() const{return qobject_cast<QWebEngineView*>(tabs_->currentWidget());}
 void BrowserWindow::openExternalUrls(const QStringList& urls){showNormal();raise();activateWindow();for(const auto& value:urls){const QUrl url(value);if(url.isValid()&&(url.scheme()==QStringLiteral("http")||url.scheme()==QStringLiteral("https")))createTab(url.toString(),true);}}
@@ -120,7 +135,7 @@ void BrowserWindow::buildMenus(){
     add("Workspaces: New",{},[this]{addWorkspace();});add("Save current session",{},[this]{saveSession();});add("Close duplicate tabs",{},[this]{closeDuplicateTabs();});add("Sleep other tabs",{},[this]{sleepOtherTabs();});verticalTabsAction_=add("Vertical tabs",QKeySequence("Ctrl+Shift+V"),[this]{toggleVerticalTabs();});verticalTabsAction_->setCheckable(true);main->addSeparator();
     add("Search engine...",{},[this]{chooseSearchProvider();});add("Extensions",{},[this]{showExtensions();});add("Install extension...",{},[this]{installExtension();});add("Pause/resume ad blocker on this site",{},[this]{toggleAdBlockForSite();});add("Privacy manager",QKeySequence("Ctrl+Shift+Del"),[this]{showPrivacy();});add("Profile backup (full)...",{},[this]{exportProfileBackup(true);});add("Profile backup (privacy-light)...",{},[this]{exportProfileBackup(false);});add("Restore profile backup...",{},[this]{restoreProfileBackup();});main->addSeparator();
     add("Find in page",QKeySequence::Find,[this]{findInPage();});add("Zoom in",QKeySequence("Ctrl++"),[this]{zoomIn();});add("Zoom out",QKeySequence("Ctrl+-"),[this]{zoomOut();});add("Reset zoom",QKeySequence("Ctrl+0"),[this]{zoomReset();});add("Save page as PDF...",QKeySequence("Ctrl+Shift+P"),[this]{savePagePdf();});main->addSeparator();
-    add("Reader mode",QKeySequence("F9"),[this]{readerMode();});add("Split view",QKeySequence("Ctrl+Shift+2"),[this]{openSplitView();});add("Site information",{},[this]{siteInfo();});add("Add current page to New Tab",{},[this]{addHomeShortcut();});add("Capture viewport...",QKeySequence("Ctrl+Shift+S"),[this]{captureViewport();});add("Developer tools",QKeySequence("F12"),[this]{if(auto*v=currentView()){auto* dev=new QWebEngineView;dev->setPage(new QWebEnginePage(runtime_->profile(),dev));v->page()->setDevToolsPage(dev->page());dev->resize(1000,700);dev->show();}});add("Check for updates...",{},[this]{checkForUpdates();});main->addSeparator();
+    add("Reader mode",QKeySequence("F9"),[this]{readerMode();});add("Split view",QKeySequence("Ctrl+Shift+2"),[this]{openSplitView();});add("Site information",{},[this]{siteInfo();});add("Add current page to New Tab",{},[this]{addHomeShortcut();});add("Capture viewport...",QKeySequence("Ctrl+Shift+S"),[this]{captureViewport();});add("Developer tools",QKeySequence("F12"),[this]{if(auto*v=currentView()){auto* dev=new QWebEngineView(this);dev->setAttribute(Qt::WA_DeleteOnClose);dev->setWindowFlag(Qt::Window);dev->setPage(new QWebEnginePage(runtime_->profile(),dev));v->page()->setDevToolsPage(dev->page());dev->resize(1000,700);dev->show();}});add("Check for updates...",{},[this]{checkForUpdates();});main->addSeparator();
     add("Profiles",{},[this]{showProfiles();});add("Settings",{},[this]{showSettings();});add("Getting started",{},[this]{showWelcome();});add("Recovery & diagnostics",{},[this]{showRecovery();});add("Diagnostics",{},[this]{showDiagnostics();});add("Make WebCom default browser...",{},[this]{makeDefaultBrowser();});add("About WebCom",{},[this]{showAbout();});
 }
 
@@ -128,8 +143,20 @@ void BrowserWindow::connectProfile(){
     connect(runtime_->profile(),&QWebEngineProfile::downloadRequested,this,&BrowserWindow::onDownload);
     refreshBlockerExceptions();loadBundledBlocker();
 }
+void BrowserWindow::releaseWebEngineViews(){
+    // Qt's removeTab() reparents a widget but does not delete its page.
+    // Include docked split views and owned DevTools windows in this sweep.
+    for(auto* view:findChildren<QWebEngineView*>()){
+        if(tabs_){const int idx=tabs_->indexOf(view);if(idx>=0)tabs_->removeTab(idx);}
+        delete view;
+    }
+    for(auto* dock:findChildren<QDockWidget*>())delete dock;
+    splitPeer_=nullptr;
+}
 void BrowserWindow::switchProfile(const std::string& name){
-    if(!privateMode_)syncStateFromUi();while(tabs_->count())tabs_->removeTab(0);profileName_=name;state_.active_profile=name;
+    if(!privateMode_)syncStateFromUi();
+    releaseWebEngineViews();
+    profileName_=name;state_.active_profile=name;
     runtime_=std::make_unique<ProfileRuntime>(privateMode_?QString():Q(name),appDataPath(),nullptr);connectProfile();reloadProfileData();
     if(privateMode_){workspace_->clear();workspace_->addItem("Private");createTab();return;}
     auto* p=currentSavedProfile();if(!p){state_.profiles.push_back({name});p=&state_.profiles.back();}workspace_->blockSignals(true);workspace_->clear();for(const auto&w:p->workspaces)workspace_->addItem(Q(w.name));workspace_->setCurrentText(Q(p->active_workspace));workspace_->blockSignals(false);verticalTabsAction_->setChecked(p->vertical_tabs);tabs_->setTabPosition(p->vertical_tabs?QTabWidget::West:QTabWidget::North);
@@ -149,12 +176,30 @@ QWebEngineView* BrowserWindow::createTab(const QString& address,bool select){
 }
 void BrowserWindow::navigate(QString input){input=input.trimmed();if(input.startsWith("webcom:")){navigateInternal(input);return;}const auto r=ResolveAddress(S(input),SearchProviderTemplate(searchPrefs_));if(!r.allowed){QMessageBox::warning(this,"WebCom",Q(r.error));return;}if(auto*v=currentView())v->load(QUrl(Q(r.url)));}
 void BrowserWindow::navigateInternal(const QString& route){
-    if(route.startsWith("webcom:action")){QUrl u(route);QUrlQuery q(u);const auto action=q.queryItemValue("do");if(action=="bookmark-current")addBookmark();else if(action=="bookmark-manager")showBookmarkManager();else if(action=="bookmark-import")importBookmarks();else if(action=="bookmark-export")exportBookmarks();else if(action=="history-manager")showHistoryManager();else if(action=="history-clear"){history_.clear();saveHistory();showHistory();}else if(action=="recent-clear"){recentlyClosed_.clear();SaveRecentlyClosed(root_,profileName_,recentlyClosed_);showHistory();}else if(action=="new-workspace")addWorkspace();else if(action=="save-session")saveSession();else if(action=="privacy-clear")clearBrowsingData();else if(action=="extensions-install")installExtension();else if(action=="profile-backup")exportProfileBackup(false);else if(action=="update-check")checkForUpdates();else if(action=="default-browser")makeDefaultBrowser();else if(action=="diagnostics-export")exportRecoveryReport();else if(action=="start-browsing")navigateInternal("webcom:newtab");else if(action=="open-diagnostics")showDiagnostics();else if(action=="open-recovery")showRecovery();return;}
-    auto*v=currentView();if(!v)v=createTab(route,true);v->setProperty("internalUrl",route);v->setHtml(internalHtml(route),QUrl("https://webcom.internal/"));omnibox_->setText(route);updateChrome();
+    if(route.startsWith("webcom:action")){QUrl u(route);QUrlQuery q(u);const auto action=q.queryItemValue("do");if(action=="bookmark-current")addBookmark();else if(action=="bookmark-manager")showBookmarkManager();else if(action=="bookmark-import")importBookmarks();else if(action=="bookmark-export")exportBookmarks();else if(action=="history-manager")showHistoryManager();else if(action=="history-clear"){
+            if(!privateMode_ && QMessageBox::question(this,"Clear browsing history",
+                "Permanently delete the saved history for this profile?",
+                QMessageBox::Yes|QMessageBox::No,QMessageBox::No)==QMessageBox::Yes){
+                history_.clear();saveHistory();showHistory();
+            }
+        }else if(action=="recent-clear"){
+            if(!privateMode_ && QMessageBox::question(this,"Clear Recently Closed",
+                "Permanently delete the Recently Closed list for this profile?",
+                QMessageBox::Yes|QMessageBox::No,QMessageBox::No)==QMessageBox::Yes){
+                recentlyClosed_.clear();SaveRecentlyClosed(root_,profileName_,recentlyClosed_);showHistory();
+            }
+        }else if(action=="new-workspace")addWorkspace();else if(action=="save-session")saveSession();else if(action=="privacy-clear")clearBrowsingData();else if(action=="extensions-install")installExtension();else if(action=="profile-backup")exportProfileBackup(false);else if(action=="update-check")checkForUpdates();else if(action=="default-browser")makeDefaultBrowser();else if(action=="diagnostics-export")exportRecoveryReport();else if(action=="start-browsing")navigateInternal("webcom:newtab");else if(action=="open-diagnostics")showDiagnostics();else if(action=="open-recovery")showRecovery();return;}
+    auto*v=currentView();if(!v)v=createTab(route,true);v->setProperty("internalUrl",route);
+    if(auto* page=static_cast<BrowserPage*>(v->page()))page->loadTrustedInternalHtml(internalHtml(route));omnibox_->setText(route);updateChrome();
 }
 
-QString BrowserWindow::esc(const QString& text) const{return text.toHtmlEscaped();}
-QString BrowserWindow::pageShell(const QString& title,const QString& body) const{return "<!doctype html><meta charset=utf-8><meta name=viewport content='width=device-width,initial-scale=1'><style>body{font:15px system-ui;background:#17191d;color:#f3f4f6;margin:0;padding:38px}main{max-width:980px;margin:auto}h1{font-size:28px}a{color:#77aaff;text-decoration:none}.card{background:#22262d;border:1px solid #343943;border-radius:14px;padding:16px;margin:12px 0}.muted{color:#aab0bb}.grid{display:grid;grid-template-columns:repeat(auto-fit,minmax(210px,1fr));gap:12px}.pill{display:inline-block;background:#2c313a;padding:8px 11px;border-radius:10px;margin:4px}</style><main><h1>"+esc(title)+"</h1>"+body+"</main>";}
+QString BrowserWindow::esc(const QString& text) const{
+    auto escaped=text.toHtmlEscaped();
+    // Qt HTML escaping does not consistently cover single-quoted attributes.
+    escaped.replace(QLatin1Char('\''),QStringLiteral("&#39;"));
+    return escaped;
+}
+QString BrowserWindow::pageShell(const QString& title,const QString& body) const{return "<!doctype html><meta charset=utf-8><meta name=viewport content='width=device-width,initial-scale=1'><meta http-equiv=Content-Security-Policy content=\"default-src 'none'; style-src 'unsafe-inline'; img-src data:; form-action 'none'; object-src 'none'; base-uri 'none'\"><style>body{font:15px system-ui;background:#17191d;color:#f3f4f6;margin:0;padding:38px}main{max-width:980px;margin:auto}h1{font-size:28px}a{color:#77aaff;text-decoration:none}.card{background:#22262d;border:1px solid #343943;border-radius:14px;padding:16px;margin:12px 0}.muted{color:#aab0bb}.grid{display:grid;grid-template-columns:repeat(auto-fit,minmax(210px,1fr));gap:12px}.pill{display:inline-block;background:#2c313a;padding:8px 11px;border-radius:10px;margin:4px}</style><main><h1>"+esc(title)+"</h1>"+body+"</main>";}
 QString BrowserWindow::internalHtml(const QString& route){
     if(route=="webcom:newtab"){QString body="<p class=muted>"+esc(Q(SearchProviderDisplayName(searchPrefs_)))+" search • "+esc(QString::fromStdString(profileName_))+" profile</p><div class=grid>";for(const auto&x:homePrefs_.shortcuts)body+="<div class=card><a href='"+esc(Q(x.url))+"'><b>"+esc(Q(x.title))+"</b></a><div class=muted>Shortcut</div></div>";if(homePrefs_.shortcuts.empty())for(const auto&b:bookmarks_)body+="<div class=card><a href='"+esc(Q(b.url))+"'><b>"+esc(Q(b.title))+"</b></a><div class=muted>"+esc(Q(b.url))+"</div></div>";body+="</div><p><a class=pill href='webcom:history'>History</a><a class=pill href='webcom:downloads'>Downloads</a><a class=pill href='webcom:bookmarks'>Bookmarks</a><a class=pill href='webcom:sessions'>Sessions</a></p>";return pageShell("New Tab",body);}
     if(route=="webcom:history"){QString b="<p><a class=pill href='webcom:action?do=history-manager'>Open history manager</a><a href='webcom:action?do=history-clear'>Clear all history</a> · <a href='webcom:action?do=recent-clear'>Clear Recently Closed</a></p><h2>Recent history</h2>";int shown=0;for(const auto&h:history_){if(shown++>=12)break;b+="<div class=card><a href='"+esc(QString::fromStdWString(h.url))+"'>"+esc(QString::fromStdWString(h.title))+"</a><div class=muted>"+esc(QString::fromStdWString(h.url))+"</div></div>";}b+="<h2>Recently Closed</h2>";shown=0;for(const auto&r:recentlyClosed_){if(shown++>=8)break;b+="<div class=card><a href='"+esc(Q(r.url))+"'>"+esc(Q(r.title))+"</a></div>";}return pageShell("History",b);}
@@ -168,9 +213,9 @@ QString BrowserWindow::internalHtml(const QString& route){
     if(route=="webcom:profiles"){QString b;for(const auto&p:state_.profiles)b+="<div class=card><b>"+esc(Q(p.name))+"</b><div class=muted>"+QString::number(p.tabs.size())+" saved tabs</div></div>";return pageShell("Profiles",b);}
     if(route=="webcom:welcome"){const auto desktop=webcom::linuxhost::QueryDefaultBrowser();const auto* p=currentSavedProfile();const auto workspaceCount=p?p->workspaces.size():0;const auto progress=BuildOnboardingProgress(desktop.is_default,bookmarks_.size(),workspaceCount,updateEndpointConfigured());auto step=[&](bool done,const QString& title,const QString& detail,const QString& action,const QString& label){return "<div class=card><b>"+QString(done?"✓ ":"○ ")+esc(title)+"</b><p class=muted>"+esc(detail)+"</p>"+(action.isEmpty()?QString():"<p><a class=pill href='webcom:action?do="+action+"'>"+esc(label)+"</a></p>")+"</div>";};QString body="<p class=muted>"+QString::number(progress.completed)+" of "+QString::number(progress.total)+" setup steps complete. Every action is explicit and stays under your desktop/profile control.</p>";body+=step(progress.default_browser,"Default browser",desktop.detail,"default-browser","Set up");body+=step(progress.bookmarks_ready,"Bookmarks",progress.bookmarks_ready?"At least one bookmark is saved.":"Import a standard bookmarks HTML file from Chrome, Edge, Firefox or another browser.",progress.bookmarks_ready?"bookmark-manager":"bookmark-import",progress.bookmarks_ready?"Manage":"Import bookmarks");body+=step(progress.workspaces_ready,"Workspaces",progress.workspaces_ready?"More than one workspace is ready.":"Separate work, personal or project tabs.","new-workspace","Create workspace");body+=step(progress.updates_ready,"Update checks",progress.updates_ready?"A Linux Stable HTTPS endpoint is configured.":"No Linux Stable update endpoint is configured yet.",progress.updates_ready?"update-check":QString(),progress.updates_ready?"Check now":QString());body+="<p><a class=pill href='webcom:action?do=start-browsing'>Start browsing</a><a class=pill href='webcom:action?do=open-diagnostics'>Diagnostics</a></p>";return pageShell("Welcome to WebCom",body);}
     if(route=="webcom:recovery"){QString body="<div class=card><b>Previous session</b><p>"+QString(previousRuntimeUnclean_?"WebCom detected that the previous Linux process did not record a clean shutdown.":"No unclean previous session is currently detected.")+"</p><p class=muted>"+QString(stateRecovered_?"The portable state loader also recovered profile metadata from its validated recovery generation.":"The current profile metadata passed normal validation.")+"</p></div><div class=card><b>Privacy-safe diagnostics</b><p class=muted>The bounded runtime log redacts HTTP, HTTPS and file URLs and is never uploaded automatically.</p><p><a href='webcom:action?do=diagnostics-export'>Export recovery report…</a> · <a href='webcom:action?do=open-diagnostics'>Open diagnostics</a></p></div>";return pageShell("Recovery & Reliability",body);}
-    if(route=="webcom:about"){const auto desktop=webcom::linuxhost::QueryDefaultBrowser();return pageShell("About WebCom","<div class=card><b>WebCom v3 / 3.0.0</b><p>Linux native C++20 host • Qt 6.11+ WebEngine • Chromium-class multi-process renderer.</p><p>Windows and Linux share the same WebCom v3 portable state/feature models.</p><p>Default browser: "+esc(desktop.is_default?QStringLiteral("WebCom"):desktop.current_desktop)+"</p></div>");}
+    if(route=="webcom:about"){const auto desktop=webcom::linuxhost::QueryDefaultBrowser();return pageShell("About WebCom","<div class=card><b>WebCom for Linux</b><p>Linux native C++20 host • Qt 6.11+ WebEngine • Chromium-class multi-process renderer.</p><p>Windows and Linux share compatible browser-state and feature models.</p><p>Default browser: "+esc(desktop.is_default?QStringLiteral("WebCom"):desktop.current_desktop)+"</p></div>");}
     if(route=="webcom:updates")return pageShell("Updates","<div class=card><b>Linux Stable channel</b><p>WebCom checks a Linux-specific HTTPS manifest, verifies package byte count and SHA-256, and never installs or elevates automatically.</p><p><a href='webcom:action?do=update-check'>Check for updates…</a></p></div>");
-    if(route=="webcom:diagnostics"){const auto session=LoadRuntimeSessionState(root_);QString body="<div class=card><p>Profile: "+esc(Q(profileName_))+"</p><p>Data root: "+esc(appDataPath())+"</p><p>Tabs: "+QString::number(tabs_->count())+"</p><p>Runtime sequence: "+QString::number(session.sequence)+"</p><p>Previous session unclean: "+QString(previousRuntimeUnclean_?"Yes":"No")+"</p><p>State recovery generation used: "+QString(stateRecovered_?"Yes":"No")+"</p></div><div class=card><b>Local support evidence</b><p class=muted>No automatic upload. Runtime-log URL values are redacted before storage.</p><p><a href='webcom:action?do=diagnostics-export'>Export recovery report…</a></p></div>";return pageShell("Diagnostics",body);}
+    if(route=="webcom:diagnostics"){const auto session=privateMode_?RuntimeSessionState{}:LoadRuntimeSessionState(root_);QString body="<div class=card><p>Profile: "+esc(Q(profileName_))+"</p><p>Data root: "+esc(appDataPath())+"</p><p>Tabs: "+QString::number(tabs_->count())+"</p><p>Runtime sequence: "+QString::number(session.sequence)+"</p><p>Previous session unclean: "+QString(previousRuntimeUnclean_?"Yes":"No")+"</p><p>State recovery generation used: "+QString(stateRecovered_?"Yes":"No")+"</p></div><div class=card><b>Local support evidence</b><p class=muted>No automatic upload. Runtime-log URL values are redacted before storage.</p><p><a href='webcom:action?do=diagnostics-export'>Export recovery report…</a></p></div>";return pageShell("Diagnostics",body);}
     return pageShell("WebCom", "<p class=muted>Unknown internal page.</p>");
 }
 
@@ -215,7 +260,30 @@ void BrowserWindow::findInPage(){auto*v=currentView();if(!v)return;bool ok=false
 void BrowserWindow::zoomIn(){if(auto*v=currentView())v->setZoomFactor(std::min(5.0,v->zoomFactor()+0.1));}
 void BrowserWindow::zoomOut(){if(auto*v=currentView())v->setZoomFactor(std::max(0.25,v->zoomFactor()-0.1));}
 void BrowserWindow::zoomReset(){if(auto*v=currentView())v->setZoomFactor(1.0);}
-void BrowserWindow::savePagePdf(){auto*v=currentView();if(!v)return;auto path=QFileDialog::getSaveFileName(this,"Save page as PDF","webcom-page.pdf","PDF document (*.pdf)");if(path.isEmpty())return;if(!path.endsWith(".pdf",Qt::CaseInsensitive))path+=".pdf";v->page()->printToPdf(path);statusBar()->showMessage("PDF export requested: "+path,4000);}
+void BrowserWindow::savePagePdf(){
+    auto* view = currentView();
+    if (!view || !view->page()) return;
+    QString path = QFileDialog::getSaveFileName(this, "Save page as PDF", "webcom-page.pdf", "PDF document (*.pdf)");
+    if (path.isEmpty()) return;
+    if (!path.endsWith(".pdf", Qt::CaseInsensitive)) path += ".pdf";
+    // The filename-based printToPdf API writes directly to the selected path.
+    // Render into memory first; only a complete PDF may replace the old file.
+    const QPointer<BrowserWindow> safeWindow(this);
+    const QPointer<QWebEnginePage> safePage(view->page());
+    view->page()->printToPdf([safeWindow, safePage, path](const QByteArray& pdf) {
+        if (!safeWindow || !safePage) return; // The tab/profile may have closed.
+        if (!pdf.startsWith("%PDF-") || pdf.size() < 8) {
+            QMessageBox::warning(safeWindow, "Export PDF", "The page could not be rendered as a PDF. The previous file was not changed.");
+            return;
+        }
+        QString error;
+        if (!webcom::linuxhost::SaveUserExportAtomically(path, pdf, &error)) {
+            QMessageBox::warning(safeWindow, "Export PDF", "The PDF could not be saved: " + error);
+            return;
+        }
+        safeWindow->statusBar()->showMessage("PDF saved", 4000);
+    });
+}
 
 void BrowserWindow::applyWorkspaceVisibility(){const auto active=workspace_->currentText();for(int i=0;i<tabs_->count();++i){auto*v=tabs_->widget(i);tabs_->tabBar()->setTabVisible(i,v->property("workspace").toString()==active||privateMode_);}for(int i=0;i<tabs_->count();++i)if(tabs_->tabBar()->isTabVisible(i)){if(!tabs_->tabBar()->isTabVisible(tabs_->currentIndex()))tabs_->setCurrentIndex(i);break;}}
 void BrowserWindow::addWorkspace(){if(privateMode_)return;bool ok=false;auto name=QInputDialog::getText(this,"New workspace","Workspace name",QLineEdit::Normal,{},&ok).trimmed();if(!ok||name.isEmpty())return;auto*p=currentSavedProfile();if(!p)return;for(const auto&w:p->workspaces)if(Q(w.name).compare(name,Qt::CaseInsensitive)==0)return;p->workspaces.push_back({S(name),0});workspace_->addItem(name);workspace_->setCurrentText(name);saveState();}
@@ -225,9 +293,9 @@ void BrowserWindow::sleepOtherTabs(){auto*active=currentView();for(int i=0;i<tab
 
 void BrowserWindow::addHomeShortcut(){auto*v=currentView();if(!v||privateMode_)return;const auto u=v->url();if(u.scheme()!="http"&&u.scheme()!="https")return;std::string err;if(!AddHomeShortcut(homePrefs_,{S(v->title().isEmpty()?u.toString():v->title()),S(u.toString())},&err)){QMessageBox::warning(this,"New Tab",Q(err));return;}if(!SaveHomePreferences(root_,profileName_,homePrefs_,&err))QMessageBox::warning(this,"New Tab",Q(err));else statusBar()->showMessage("Added to New Tab",2500);}
 void BrowserWindow::siteInfo(){auto*v=currentView();if(!v)return;const auto u=v->url();QString message;if(u.scheme()=="https")message="Secure HTTPS connection\nHost: "+u.host()+"\n\nCertificate validation is enforced by Chromium/Qt WebEngine.";else if(u.scheme()=="http")message="Not secure: HTTP\nHost: "+u.host();else message="WebCom internal/local page";QMessageBox::information(this,"Site information",message);}
-void BrowserWindow::openSplitView(){auto*v=currentView();if(!v)return;auto*dock=new QDockWidget("Split view",this);dock->setAttribute(Qt::WA_DeleteOnClose);auto*peer=new QWebEngineView(dock);peer->setPage(new BrowserPage(runtime_->profile(),this,peer));peer->load(v->url());dock->setWidget(peer);addDockWidget(Qt::RightDockWidgetArea,dock);dock->setFloating(false);dock->show();}
+void BrowserWindow::openSplitView(){auto*v=currentView();if(!v)return;auto*dock=new QDockWidget("Split view",this);dock->setAttribute(Qt::WA_DeleteOnClose);auto*peer=new QWebEngineView(dock);peer->setPage(new BrowserPage(runtime_->profile(),this,peer));peer->load(v->url());dock->setWidget(peer);splitPeer_=peer;addDockWidget(Qt::RightDockWidgetArea,dock);dock->setFloating(false);dock->show();}
 
-void BrowserWindow::addBookmark(){auto*v=currentView();if(!v||v->url().scheme().startsWith("webcom"))return;Bookmark b{S(v->title().isEmpty()?v->url().toString():v->title()),S(v->url().toString()),{}};auto it=std::find_if(bookmarks_.begin(),bookmarks_.end(),[&](const auto&x){return x.url==b.url;});if(it==bookmarks_.end())bookmarks_.push_back(std::move(b));std::string err;if(!SaveBookmarks(root_,profileName_,bookmarks_,&err))QMessageBox::warning(this,"Bookmarks",Q(err));else statusBar()->showMessage("Bookmarked",2500);}
+void BrowserWindow::addBookmark(){if(privateMode_)return;auto*v=currentView();if(!v||v->url().scheme().startsWith("webcom"))return;Bookmark b{S(v->title().isEmpty()?v->url().toString():v->title()),S(v->url().toString()),{}};auto it=std::find_if(bookmarks_.begin(),bookmarks_.end(),[&](const auto&x){return x.url==b.url;});if(it==bookmarks_.end())bookmarks_.push_back(std::move(b));std::string err;if(!SaveBookmarks(root_,profileName_,bookmarks_,&err))QMessageBox::warning(this,"Bookmarks",Q(err));else statusBar()->showMessage("Bookmarked",2500);}
 void BrowserWindow::importBookmarks(){
     if(privateMode_){QMessageBox::information(this,"Bookmarks","Bookmark import is available in a normal profile window.");return;}
     const auto file=QFileDialog::getOpenFileName(this,"Import bookmarks",QString(),"Bookmark HTML (*.html *.htm);;All files (*)");if(file.isEmpty())return;
@@ -284,74 +352,302 @@ void BrowserWindow::showBookmarks(){showBookmarkManager();}void BrowserWindow::s
 void BrowserWindow::saveSession(){if(privateMode_)return;bool ok=false;auto name=QInputDialog::getText(this,"Save session","Name",QLineEdit::Normal,"Session",&ok).trimmed();if(!ok||name.isEmpty())return;NamedSession s; s.name=S(name);s.created_ms=NowMs();for(int i=0;i<tabs_->count();++i){auto*v=qobject_cast<QWebEngineView*>(tabs_->widget(i));if(!v)continue;QString u=v->property("internalUrl").toString();if(u.isEmpty())u=v->url().toString();s.tabs.push_back({S(u),S(v->title()),v->property("pinned").toBool(),S(v->property("workspace").toString())});}std::string err;if(UpsertNamedSession(sessions_,std::move(s),&err)&&SaveNamedSessions(root_,profileName_,sessions_,&err))statusBar()->showMessage("Session saved",3000);else QMessageBox::warning(this,"Sessions",Q(err));}
 void BrowserWindow::restoreSession(int index){if(index<0||index>=(int)sessions_.size())return;for(const auto&t:sessions_[index].tabs){auto*v=createTab(Q(t.url),false);v->setProperty("workspace",Q(t.workspace));v->setProperty("pinned",t.pinned);}applyWorkspaceVisibility();}
 
-void BrowserWindow::chooseSearchProvider(){QStringList choices;for(const auto&p:BuiltInSearchProviders())choices<<Q(p.name);choices<<"Custom…";bool ok=false;auto chosen=QInputDialog::getItem(this,"Search engine","Provider",choices,0,false,&ok);if(!ok)return;SearchPreferences next=searchPrefs_;std::string err;if(chosen=="Custom…"){auto name=QInputDialog::getText(this,"Custom search","Name",QLineEdit::Normal,"My Search",&ok);if(!ok)return;auto templ=QInputDialog::getText(this,"Custom search","HTTPS template with {searchTerms}",QLineEdit::Normal,"https://search.example/?q={searchTerms}",&ok);if(!ok)return;if(!SetCustomSearchProvider(next,S(name),S(templ),&err)){QMessageBox::warning(this,"Search",Q(err));return;}}else{for(const auto&p:BuiltInSearchProviders())if(Q(p.name)==chosen)SetBuiltInSearchProvider(next,p.kind,&err);}if(SaveSearchPreferences(root_,profileName_,next,&err)){searchPrefs_=next;omnibox_->setPlaceholderText("Search "+Q(SearchProviderDisplayName(searchPrefs_))+" or type a URL");}else QMessageBox::warning(this,"Search",Q(err));}
+void BrowserWindow::chooseSearchProvider(){QStringList choices;for(const auto&p:BuiltInSearchProviders())choices<<Q(p.name);choices<<"Custom…";bool ok=false;auto chosen=QInputDialog::getItem(this,"Search engine","Provider",choices,0,false,&ok);if(!ok)return;SearchPreferences next=searchPrefs_;std::string err;if(chosen=="Custom…"){auto name=QInputDialog::getText(this,"Custom search","Name",QLineEdit::Normal,"My Search",&ok);if(!ok)return;auto templ=QInputDialog::getText(this,"Custom search","HTTPS template with {searchTerms}",QLineEdit::Normal,"https://search.example/?q={searchTerms}",&ok);if(!ok)return;if(!SetCustomSearchProvider(next,S(name),S(templ),&err)){QMessageBox::warning(this,"Search",Q(err));return;}}else{for(const auto&p:BuiltInSearchProviders())if(Q(p.name)==chosen)SetBuiltInSearchProvider(next,p.kind,&err);}if(privateMode_||SaveSearchPreferences(root_,profileName_,next,&err)){searchPrefs_=next;omnibox_->setPlaceholderText("Search "+Q(SearchProviderDisplayName(searchPrefs_))+" or type a URL");}else QMessageBox::warning(this,"Search",Q(err));}
 
 void BrowserWindow::refreshBlockerExceptions(){if(privateMode_){runtime_->blocker()->setEnabled(false);return;}const auto hosts=LoadAdBlockerSiteExceptions(root_,profileName_);QSet<QString> set;for(const auto&h:hosts)set.insert(Q(h));runtime_->blocker()->setPausedHosts(set);}
 void BrowserWindow::toggleAdBlockForSite(){if(privateMode_)return;auto*v=currentView();if(!v)return;const auto host=AdBlockerHostFromUrl(S(v->url().toString()));if(host.empty())return;auto hosts=LoadAdBlockerSiteExceptions(root_,profileName_);auto it=std::find(hosts.begin(),hosts.end(),host);if(it==hosts.end())hosts.push_back(host);else hosts.erase(it);std::string err;if(SaveAdBlockerSiteExceptions(root_,profileName_,hosts,&err)){refreshBlockerExceptions();v->reload();}else QMessageBox::warning(this,"Ad blocker",Q(err));}
-void BrowserWindow::loadBundledBlocker(){if(privateMode_)return;const auto local=QCoreApplication::applicationDirPath()+"/../share/webcom/extensions/webcom-ad-blocker";const auto dev=QCoreApplication::applicationDirPath()+"/extensions/webcom-ad-blocker";const auto source=QFileInfo::exists(local+"/manifest.json")?local:dev;if(QFileInfo::exists(source+"/manifest.json"))runtime_->loadBundledExtension(source);}
+void BrowserWindow::loadBundledBlocker(){if(privateMode_)return;const auto local=QCoreApplication::applicationDirPath()+"/../share/webcom/extensions/webcom-ad-blocker";const auto dev=QCoreApplication::applicationDirPath()+"/extensions/webcom-ad-blocker";const auto xdg=QStandardPaths::writableLocation(QStandardPaths::GenericDataLocation)+"/webcom/extensions/webcom-ad-blocker";const auto source=QFileInfo::exists(local+"/manifest.json")?local:(QFileInfo::exists(dev+"/manifest.json")?dev:xdg);if(QFileInfo::exists(source+"/manifest.json"))runtime_->loadBundledExtension(source);}
 void BrowserWindow::installExtension(){if(privateMode_){QMessageBox::information(this,"Extensions","Extensions are disabled in private profiles.");return;}const auto path=QFileDialog::getExistingDirectory(this,"Select unpacked Manifest V3 extension");if(path.isEmpty())return;runtime_->profile()->extensionManager()->installExtension(path);statusBar()->showMessage("Extension installation requested. Open Extensions to inspect status.",5000);}
 
 void BrowserWindow::exportProfileBackup(bool includeActivity){if(privateMode_)return;syncStateFromUi();auto*p=currentSavedProfile();if(!p)return;auto path=QFileDialog::getSaveFileName(this,"Export profile backup",Q(profileName_)+".webcom-backup","WebCom backup (*.webcom-backup)");if(path.isEmpty())return;ProfileBackupOptions o;o.include_browsing_activity=includeActivity;std::string err;if(!ExportProfileBackup(root_,*p,S(path),o,nullptr,&err))QMessageBox::warning(this,"Backup",Q(err));else statusBar()->showMessage("Profile backup exported",4000);}
 void BrowserWindow::restoreProfileBackup(){if(privateMode_)return;auto path=QFileDialog::getOpenFileName(this,"Restore profile backup",{},"WebCom backup (*.webcom-backup)");if(path.isEmpty())return;ProfileBackupPackage pkg;std::string err;if(!ReadProfileBackup(S(path),pkg,nullptr,&err)){QMessageBox::warning(this,"Restore",Q(err));return;}bool ok=false;auto name=QInputDialog::getText(this,"Restore profile","New profile name",QLineEdit::Normal,Q(pkg.source_profile+" Restored"),&ok).trimmed();if(!ok||name.isEmpty())return;const auto key=S(name);for(const auto&p:state_.profiles)if(Q(p.name).compare(name,Qt::CaseInsensitive)==0){QMessageBox::warning(this,"Restore","Profile already exists.");return;}if(!RestoreProfileBackupFiles(root_,key,pkg,&err)){QMessageBox::warning(this,"Restore",Q(err));return;}auto restored=pkg.profile;restored.name=key;state_.profiles.push_back(std::move(restored));state_.active_profile=key;if(!SaveState(root_,state_,&err)){state_.profiles.pop_back();RemoveProfileBackupFiles(root_,key);QMessageBox::warning(this,"Restore",Q(err));return;}switchProfile(key);}
 
-void BrowserWindow::clearHistoryRange(PrivacyCleanupRange range){const auto now=NowMs();const auto start=PrivacyCleanupStartMs(range,now);if(range==PrivacyCleanupRange::AllTime)history_.clear();else DeleteHistoryRange(history_,start,now);saveHistory();std::erase_if(recentlyClosed_,[&](const auto&e){return PrivacyCleanupInRange(e.closed_at_ms,range,now);});SaveRecentlyClosed(root_,profileName_,recentlyClosed_);}
+void BrowserWindow::clearHistoryRange(PrivacyCleanupRange range){const auto now=NowMs();const auto start=PrivacyCleanupStartMs(range,now);if(range==PrivacyCleanupRange::AllTime)history_.clear();else DeleteHistoryRange(history_,start,now);saveHistory();std::erase_if(recentlyClosed_,[&](const auto&e){return PrivacyCleanupInRange(e.closed_at_ms,range,now);});if(!privateMode_)SaveRecentlyClosed(root_,profileName_,recentlyClosed_);}
 void BrowserWindow::clearEngineData(bool cookies,bool cache){if(cookies)runtime_->profile()->cookieStore()->deleteAllCookies();if(cache)runtime_->profile()->clearHttpCache();runtime_->profile()->clearAllVisitedLinks();}
 void BrowserWindow::clearBrowsingData(){QStringList ranges{"Last hour","Last 24 hours","Last 7 days","Last 4 weeks","All time"};bool ok=false;auto r=QInputDialog::getItem(this,"Clear browsing data","Time range",ranges,0,false,&ok);if(!ok)return;PrivacyCleanupRange range=PrivacyCleanupRange::LastHour;if(r==ranges[1])range=PrivacyCleanupRange::Last24Hours;else if(r==ranges[2])range=PrivacyCleanupRange::Last7Days;else if(r==ranges[3])range=PrivacyCleanupRange::Last4Weeks;else if(r==ranges[4])range=PrivacyCleanupRange::AllTime;auto answer=QMessageBox::question(this,"Clear browsing data","Clear WebCom History + Recently Closed for this range, and clear cookies/cache for the current Chromium profile?\n\nDownloaded files, bookmarks, workspaces and profile backups are kept.",QMessageBox::Yes|QMessageBox::No,QMessageBox::No);if(answer!=QMessageBox::Yes)return;clearEngineData(true,true);clearHistoryRange(range);showPrivacy();}
 
-void BrowserWindow::captureViewport(){auto*v=currentView();if(!v)return;auto path=QFileDialog::getSaveFileName(this,"Capture viewport","webcom-capture.png","PNG image (*.png)");if(path.isEmpty())return;v->grab().save(path,"PNG");statusBar()->showMessage("Screenshot saved",3000);}
-void BrowserWindow::readerMode(){auto*v=currentView();if(!v)return;v->page()->runJavaScript("({title:document.title,text:(document.querySelector('article')||document.body).innerText})",[this,v](const QVariant& value){const auto map=value.toMap();const auto title=map.value("title").toString();const auto text=map.value("text").toString().left(250000);v->setProperty("internalUrl",QStringLiteral("webcom:reader"));v->setHtml(pageShell(title.isEmpty()?"Reader":title,"<div class=card style='white-space:pre-wrap;line-height:1.75'>"+esc(text)+"</div>"),QUrl("https://webcom.internal/"));omnibox_->setText("webcom:reader");});}
-void BrowserWindow::onDownload(QWebEngineDownloadRequest* item){if(!item)return;auto dir=QStandardPaths::writableLocation(QStandardPaths::DownloadLocation);item->setDownloadDirectory(dir);DownloadItem row{item->url().toString(),dir+"/"+item->downloadFileName(),"Downloading",NowMs()};downloads_.push_back(row);const int idx=downloads_.size()-1;connect(item,&QWebEngineDownloadRequest::stateChanged,this,[this,item,idx](QWebEngineDownloadRequest::DownloadState s){if(idx<0||idx>=downloads_.size())return;if(s==QWebEngineDownloadRequest::DownloadCompleted)downloads_[idx].state="Completed";else if(s==QWebEngineDownloadRequest::DownloadInterrupted)downloads_[idx].state="Interrupted";else if(s==QWebEngineDownloadRequest::DownloadCancelled)downloads_[idx].state="Cancelled";else downloads_[idx].state="Downloading";if(currentView()&&currentView()->property("internalUrl").toString()=="webcom:downloads")showDownloads();});item->accept();}
-bool BrowserWindow::updateEndpointConfigured() const{QString manifest=qEnvironmentVariable("WEBCOM_LINUX_STABLE_MANIFEST_URL");
+void BrowserWindow::captureViewport(){
+    auto* view = currentView();
+    if (!view) return;
+    QString path = QFileDialog::getSaveFileName(this, "Capture viewport", "webcom-capture.png", "PNG image (*.png)");
+    if (path.isEmpty()) return;
+    if (!path.endsWith(".png", Qt::CaseInsensitive)) path += ".png";
+    QByteArray png;
+    QBuffer buffer(&png);
+    if (!buffer.open(QIODevice::WriteOnly) || !view->grab().save(&buffer, "PNG")) {
+        QMessageBox::warning(this, "Capture viewport", "The screenshot could not be captured. The previous file was not changed.");
+        return;
+    }
+    QString error;
+    if (!webcom::linuxhost::SaveUserExportAtomically(path, png, &error)) {
+        QMessageBox::warning(this, "Capture viewport", "The screenshot could not be saved: " + error);
+        return;
+    }
+    statusBar()->showMessage("Screenshot saved", 3000);
+}
+void BrowserWindow::readerMode(){
+    auto* view=currentView();
+    if(!view || !view->page())return;
+    // WebEngine JavaScript callbacks can arrive after tab close, navigation or
+    // a profile swap. QPointer prevents a use-after-free or stale-page rewrite.
+    const QPointer<BrowserWindow> safeWindow(this);
+    const QPointer<QWebEngineView> safeView(view);
+    const QPointer<QWebEnginePage> sourcePage(view->page());
+    const QUrl sourceUrl(view->url());
+    view->page()->runJavaScript(
+        "({title:document.title,text:(document.querySelector('article')||document.body)?.innerText||''})",
+        [safeWindow,safeView,sourcePage,sourceUrl](const QVariant& value){
+            if(!safeWindow||!safeView||!sourcePage||safeView->page()!=sourcePage||safeView->url()!=sourceUrl)return;
+            const auto map=value.toMap();
+            const auto title=map.value("title").toString();
+            const auto text=map.value("text").toString().left(250000);
+            safeView->setProperty("internalUrl",QStringLiteral("webcom:reader"));
+            if(auto* page=static_cast<BrowserPage*>(safeView->page()))
+                page->loadTrustedInternalHtml(safeWindow->pageShell(title.isEmpty()?"Reader":title,
+                    "<div class=card style='white-space:pre-wrap;line-height:1.75'>"+safeWindow->esc(text)+"</div>"));
+            if(safeWindow->currentView()==safeView.data())safeWindow->omnibox_->setText("webcom:reader");
+        });
+}
+void BrowserWindow::onDownload(QWebEngineDownloadRequest* item){
+    if(!item)return;
+    // Qt may auto-start a complete-page save before the callback. It must not
+    // bypass the same deliberate choice required for ordinary downloads.
+    if(item->state()!=QWebEngineDownloadRequest::DownloadRequested){
+        item->cancel();
+        statusBar()->showMessage("Automatic page saves are blocked. Use Save page as PDF.",6000);
+        return;
+    }
+    // A webpage cannot silently populate Downloads or flood WebCom with
+    // unbounded save dialogs. Require a deliberate destination choice.
+    if(!webcom::linuxhost::MayPromptForDownload(downloadPrompts_,NowMs())){
+        item->cancel();
+        statusBar()->showMessage("Multiple downloads blocked. Try again in one minute.",6000);
+        return;
+    }
+    const QString suggested=QFileInfo(item->downloadFileName()).fileName();
+    if(!webcom::linuxhost::IsSafeSuggestedDownloadName(S(suggested))){
+        item->cancel();
+        statusBar()->showMessage("Unsafe suggested download filename rejected.",6000);
+        return;
+    }
+    QString folder=QStandardPaths::writableLocation(QStandardPaths::DownloadLocation);
+    if(folder.isEmpty())folder=QDir::homePath();
+    const QString origin=item->url().toDisplayString(QUrl::RemovePassword);
+    const QString selected=QFileDialog::getSaveFileName(this,
+        "Save download from " + origin.left(140),QDir(folder).filePath(suggested),"All files (*)");
+    if(selected.isEmpty()){item->cancel();return;}
+    const QFileInfo target(selected);
+    if(!target.isAbsolute() || target.exists() || target.isSymLink() ||
+       !target.dir().exists() || !target.dir().isReadable() ||
+       !webcom::linuxhost::IsSafeSuggestedDownloadName(S(target.fileName()))){
+        item->cancel();
+        QMessageBox::warning(this,"Download not saved",
+            "Select a new filename in an existing folder. WebCom will not overwrite existing files or follow a destination symlink.");
+        return;
+    }
+    item->setDownloadDirectory(target.absolutePath());
+    item->setDownloadFileName(target.fileName());
+    DownloadItem row{origin,target.absoluteFilePath(),"Downloading",NowMs()};
+    downloads_.push_back(std::move(row));
+    const int idx=downloads_.size()-1;
+    connect(item,&QWebEngineDownloadRequest::stateChanged,this,[this,idx](QWebEngineDownloadRequest::DownloadState s){
+        if(idx<0||idx>=downloads_.size())return;
+        if(s==QWebEngineDownloadRequest::DownloadCompleted)downloads_[idx].state="Completed";
+        else if(s==QWebEngineDownloadRequest::DownloadInterrupted)downloads_[idx].state="Interrupted";
+        else if(s==QWebEngineDownloadRequest::DownloadCancelled)downloads_[idx].state="Cancelled";
+        else downloads_[idx].state="Downloading";
+        if(currentView()&&currentView()->property("internalUrl").toString()=="webcom:downloads")showDownloads();
+    });
+    item->accept();
+}
+
+bool BrowserWindow::updateEndpointConfigured() const{
+    if(!webcom::linux_update_security::IsValidPublicKey(WEBCOM_LINUX_UPDATE_PUBKEY_HEX))return false;
+    QString manifest=qEnvironmentVariable("WEBCOM_LINUX_STABLE_MANIFEST_URL");
 #ifdef WEBCOM_LINUX_STABLE_MANIFEST_URL
     if(manifest.isEmpty())manifest=QString::fromUtf8(WEBCOM_LINUX_STABLE_MANIFEST_URL);
 #endif
-    const QUrl url(manifest.trimmed());return url.isValid()&&url.scheme()==QStringLiteral("https");}
+    const QUrl url(manifest.trimmed());
+    return url.isValid()&&url.scheme()==QStringLiteral("https") && !url.host().isEmpty();
+}
 bool BrowserWindow::isDefaultBrowser() const{return webcom::linuxhost::QueryDefaultBrowser().is_default;}
 void BrowserWindow::makeDefaultBrowser(){if(privateMode_){QMessageBox::information(this,"Default browser","Default-browser setup is available from a normal WebCom window.");return;}const auto before=webcom::linuxhost::QueryDefaultBrowser();if(before.is_default){QMessageBox::information(this,"Default browser","WebCom is already the default web browser for this desktop.");return;}const auto answer=QMessageBox::question(this,"Make WebCom default browser","Ask this desktop to use webcom.desktop as the default web browser for HTTP/HTTPS links?\n\nThis changes only your desktop association and can be reversed from your desktop's Default Applications settings.",QMessageBox::Yes|QMessageBox::No,QMessageBox::No);if(answer!=QMessageBox::Yes)return;QString error;if(!webcom::linuxhost::RequestDefaultBrowser(&error)){QMessageBox::warning(this,"Default browser",error);return;}AppendRuntimeLog(root_,RuntimeLogLevel::Info,"desktop.default_browser","user confirmed xdg-settings default-web-browser",nullptr);QMessageBox::information(this,"Default browser","WebCom is now reported as the default web browser for this desktop.");if(currentView()&&currentView()->property("internalUrl").toString()=="webcom:welcome")showWelcome();}
 void BrowserWindow::exportRecoveryReport(){if(privateMode_){QMessageBox::information(this,"Recovery report","Recovery reports are available from a normal profile window.");return;}auto path=QFileDialog::getSaveFileName(this,"Export recovery report","WebCom-Linux-recovery-report.txt","Text report (*.txt)");if(path.isEmpty())return;ReliabilityReportSnapshot snapshot;snapshot.version=QCoreApplication::applicationVersion().toStdString();snapshot.previous_session_unclean=previousRuntimeUnclean_;std::string report=BuildReliabilityReportText(snapshot);report+="\r\n"+ReliabilityReportPrivacyText()+"\r\n";const auto logs=ReadRuntimeLogBundleText(root_);if(!logs.empty())report+="\r\n--- bounded runtime log ---\r\n"+logs;QSaveFile file(path);const auto payload=QByteArray::fromStdString(report);if(!file.open(QIODevice::WriteOnly)||file.write(payload)!=payload.size()||!file.commit()){QMessageBox::warning(this,"Recovery report","The recovery report could not be written.");return;}AppendRuntimeLog(root_,RuntimeLogLevel::Info,"support.recovery_report_exported","explicit local Linux export",nullptr);statusBar()->showMessage("Recovery report saved",4000);}
 
 void BrowserWindow::checkForUpdates(){
+    if(!webcom::linux_update_security::IsValidPublicKey(WEBCOM_LINUX_UPDATE_PUBKEY_HEX)){
+        QMessageBox::warning(this,"Updates","Signed Linux updates are unavailable in this build because no trusted publisher Ed25519 public key was embedded. Never use an unsigned Stable manifest.");return;
+    }
     QString manifest=qEnvironmentVariable("WEBCOM_LINUX_STABLE_MANIFEST_URL");
 #ifdef WEBCOM_LINUX_STABLE_MANIFEST_URL
     if(manifest.isEmpty())manifest=QString::fromUtf8(WEBCOM_LINUX_STABLE_MANIFEST_URL);
 #endif
     const QUrl manifestUrl(manifest.trimmed());
-    if(!manifestUrl.isValid()||manifestUrl.scheme()!=QStringLiteral("https")){
-        QMessageBox::information(this,"Updates","No valid Linux Stable manifest URL is configured. Set WEBCOM_LINUX_STABLE_MANIFEST_URL to an HTTPS WebCom Linux manifest endpoint.");return;
+    if(!manifestUrl.isValid()||manifestUrl.scheme()!=QStringLiteral("https")||manifestUrl.host().isEmpty()){
+        QMessageBox::information(this,"Updates","No valid Linux Stable manifest HTTPS URL is configured.");return;
     }
-    auto* network=new QNetworkAccessManager(this);QNetworkRequest request(manifestUrl);request.setAttribute(QNetworkRequest::RedirectPolicyAttribute,QNetworkRequest::NoLessSafeRedirectPolicy);
-    auto* reply=network->get(request);statusBar()->showMessage("Checking WebCom Linux Stable channel…");
-    connect(reply,&QNetworkReply::finished,this,[this,reply,network]{
-        const auto cleanup=[&]{reply->deleteLater();network->deleteLater();};
-        if(reply->error()!=QNetworkReply::NoError){QMessageBox::warning(this,"Updates","Update check failed: "+reply->errorString());cleanup();return;}
-        if(reply->url().scheme()!=QStringLiteral("https")){QMessageBox::warning(this,"Updates","Update check refused a non-HTTPS redirect.");cleanup();return;}
-        const QByteArray bytes=reply->readAll();cleanup();if(bytes.size()>128*1024){QMessageBox::warning(this,"Updates","Update manifest is unexpectedly large.");return;}
-        const auto lines=QString::fromUtf8(bytes).split('\n',Qt::SkipEmptyParts);if(lines.isEmpty()||lines[0].trimmed()!=QStringLiteral("WEBCOM_LINUX_RELEASE\t1")){QMessageBox::warning(this,"Updates","Linux Stable manifest has an unsupported format.");return;}
-        QMap<QString,QString> fields;for(int i=1;i<lines.size();++i){const auto line=lines[i].trimmed();const auto tab=line.indexOf('\t');if(tab>0)fields.insert(line.left(tab),line.mid(tab+1));}
-        for(const auto& key:{QStringLiteral("version"),QStringLiteral("channel"),QStringLiteral("url"),QStringLiteral("sha256"),QStringLiteral("size"),QStringLiteral("published")})if(!fields.contains(key)){QMessageBox::warning(this,"Updates","Linux Stable manifest is missing: "+key);return;}
-        if(fields["channel"]!=QStringLiteral("stable")){QMessageBox::warning(this,"Updates","Update manifest is not the Stable channel.");return;}
-        const QUrl packageUrl(fields["url"]);if(!packageUrl.isValid()||packageUrl.scheme()!=QStringLiteral("https")){QMessageBox::warning(this,"Updates","Update package URL is not valid HTTPS.");return;}
-        const QByteArray sha=fields["sha256"].toLatin1().toLower();if(sha.size()!=64||!std::all_of(sha.cbegin(),sha.cend(),[](char c){return(c>='0'&&c<='9')||(c>='a'&&c<='f');})){QMessageBox::warning(this,"Updates","Update package SHA-256 is invalid.");return;}
-        bool sizeOk=false;const qint64 expectedBytes=fields["size"].toLongLong(&sizeOk);if(!sizeOk||expectedBytes<=0||expectedBytes>1024ll*1024ll*1024ll){QMessageBox::warning(this,"Updates","Update package size is invalid.");return;}
-        const auto remote=QVersionNumber::fromString(fields["version"]);const auto local=QVersionNumber::fromString(QCoreApplication::applicationVersion());if(remote.isNull()){QMessageBox::warning(this,"Updates","Update version is invalid.");return;}
-        if(QVersionNumber::compare(remote,local)<=0){QMessageBox::information(this,"Updates","WebCom "+QCoreApplication::applicationVersion()+" is up to date.");return;}
-        const auto answer=QMessageBox::question(this,"WebCom update","WebCom "+fields["version"]+" is available.\n\nDownload and verify the Linux package now? Installation remains manual.",QMessageBox::Yes|QMessageBox::No,QMessageBox::Yes);
-        if(answer==QMessageBox::Yes)downloadVerifiedUpdate(packageUrl,sha,expectedBytes);
+    auto* network=new QNetworkAccessManager(this);
+    QNetworkRequest request(manifestUrl);
+    request.setAttribute(QNetworkRequest::RedirectPolicyAttribute,QNetworkRequest::NoLessSafeRedirectPolicy);
+    request.setTransferTimeout(20000);
+    auto* reply=network->get(request);
+    reply->setReadBufferSize(16*1024);
+    auto manifestBody=std::make_shared<QByteArray>();
+    connect(reply,&QIODevice::readyRead,this,[reply,manifestBody]{
+        manifestBody->append(reply->read(128*1024+1));
+        if(manifestBody->size()>128*1024)reply->abort();
+    });
+    statusBar()->showMessage("Verifying signed WebCom Linux Stable channel...");
+    connect(reply,&QNetworkReply::finished,this,[this,reply,network,manifestUrl,manifestBody]{
+        if(reply->error()!=QNetworkReply::NoError||reply->url().scheme()!=QStringLiteral("https")){
+            QMessageBox::warning(this,"Updates","Could not securely retrieve the Stable manifest: "+reply->errorString());
+            reply->deleteLater();network->deleteLater();return;
+        }
+        manifestBody->append(reply->read(128*1024+1));
+        const QByteArray manifestBytes=*manifestBody;
+        reply->deleteLater();
+        if(manifestBytes.isEmpty()||manifestBytes.size()>128*1024){
+            QMessageBox::warning(this,"Updates","The Stable manifest is empty or exceeds the allowed size.");
+            network->deleteLater();return;
+        }
+        // The signature is hosted alongside the manifest. A pinned key is
+        // essential: TLS and a hash inside the same manifest are not signatures.
+        QUrl signatureUrl=manifestUrl;
+        signatureUrl.setPath(signatureUrl.path()+QStringLiteral(".sig"));
+        QNetworkRequest signatureRequest(signatureUrl);
+        signatureRequest.setAttribute(QNetworkRequest::RedirectPolicyAttribute,QNetworkRequest::NoLessSafeRedirectPolicy);
+        signatureRequest.setTransferTimeout(20000);
+        auto* signatureReply=network->get(signatureRequest);
+        signatureReply->setReadBufferSize(1024);
+        auto signatureBody=std::make_shared<QByteArray>();
+        connect(signatureReply,&QIODevice::readyRead,this,[signatureReply,signatureBody]{
+            signatureBody->append(signatureReply->read(1024));
+            if(signatureBody->size()>1024)signatureReply->abort();
+        });
+        connect(signatureReply,&QNetworkReply::finished,this,[this,signatureReply,network,manifestBytes,signatureBody]{
+            if(signatureReply->error()!=QNetworkReply::NoError||signatureReply->url().scheme()!=QStringLiteral("https")){
+                QMessageBox::warning(this,"Updates","The signed Stable manifest could not be verified (signature missing or network error).");
+                signatureReply->deleteLater();network->deleteLater();return;
+            }
+            signatureBody->append(signatureReply->read(1024));
+            const QByteArray signatureHex=signatureBody->trimmed();
+            signatureReply->deleteLater();network->deleteLater();
+            if(!webcom::linux_update_security::VerifyManifestSignature(
+                   std::string_view(manifestBytes.constData(),static_cast<std::size_t>(manifestBytes.size())),
+                   std::string_view(signatureHex.constData(),static_cast<std::size_t>(signatureHex.size())),
+                   WEBCOM_LINUX_UPDATE_PUBKEY_HEX)){
+                QMessageBox::warning(this,"Updates","The Stable manifest signature did not match WebCom's pinned publisher key. No update will be downloaded.");return;
+            }
+            processVerifiedManifest(manifestBytes);
+        });
     });
 }
 
+void BrowserWindow::processVerifiedManifest(const QByteArray& verifiedBytes){
+    // This function must only receive publisher-signed manifest bytes.
+    const auto lines=QString::fromUtf8(verifiedBytes).split('\n',Qt::SkipEmptyParts);
+    if(lines.isEmpty()||lines[0]!=QStringLiteral("WEBCOM_LINUX_RELEASE\t1")){
+        QMessageBox::warning(this,"Updates","Linux Stable manifest has an unsupported format.");return;
+    }
+    QMap<QString,QString> fields;
+    for(int i=1;i<lines.size();++i){
+        const auto line=lines[i];const auto tab=line.indexOf('\t');
+        if(tab<=0||line.indexOf('\t',tab+1)>=0||fields.contains(line.left(tab))){
+            QMessageBox::warning(this,"Updates","Stable manifest has an invalid or duplicate field.");return;
+        }
+        fields.insert(line.left(tab),line.mid(tab+1));
+    }
+    for(const auto& key:{QStringLiteral("version"),QStringLiteral("channel"),QStringLiteral("url"),QStringLiteral("sha256"),QStringLiteral("size"),QStringLiteral("published")}){
+        if(!fields.contains(key)){QMessageBox::warning(this,"Updates","Linux Stable manifest is missing: "+key);return;}
+    }
+    if(fields["channel"]!=QStringLiteral("stable")){QMessageBox::warning(this,"Updates","Update manifest is not the Stable channel.");return;}
+    const QUrl packageUrl(fields["url"]);
+    if(!packageUrl.isValid()||packageUrl.scheme()!=QStringLiteral("https")||packageUrl.host().isEmpty()||
+       !packageUrl.path().endsWith(QStringLiteral(".AppImage"))){
+        QMessageBox::warning(this,"Updates","Stable update must be an HTTPS AppImage URL.");return;
+    }
+    const QByteArray sha=fields["sha256"].toLatin1().toLower();
+    if(sha.size()!=64||!std::all_of(sha.cbegin(),sha.cend(),[](char c){return(c>='0'&&c<='9')||(c>='a'&&c<='f');})){
+        QMessageBox::warning(this,"Updates","Update package SHA-256 is invalid.");return;
+    }
+    bool sizeOk=false;const qint64 expectedBytes=fields["size"].toLongLong(&sizeOk);
+    if(!sizeOk||expectedBytes<=0||expectedBytes>1024ll*1024ll*1024ll){QMessageBox::warning(this,"Updates","Update package size is invalid.");return;}
+    const auto remote=QVersionNumber::fromString(fields["version"]);
+    const auto local=QVersionNumber::fromString(QCoreApplication::applicationVersion());
+    if(remote.isNull()||fields["version"]!=remote.toString()||remote.segmentCount()!=3){
+        QMessageBox::warning(this,"Updates","Update version is invalid.");return;
+    }
+    if(QVersionNumber::compare(remote,local)<=0){QMessageBox::information(this,"Updates","WebCom "+QCoreApplication::applicationVersion()+" is up to date.");return;}
+    const auto answer=QMessageBox::question(this,"WebCom verified update",
+        "Publisher-signed WebCom "+fields["version"]+" is available.\n\nDownload the verified Linux AppImage? Installation remains manual.",
+        QMessageBox::Yes|QMessageBox::No,QMessageBox::Yes);
+    if(answer==QMessageBox::Yes)downloadVerifiedUpdate(packageUrl,sha,expectedBytes);
+}
+
 void BrowserWindow::downloadVerifiedUpdate(const QUrl& url,const QByteArray& expectedSha256,qint64 expectedBytes){
-    auto* network=new QNetworkAccessManager(this);QNetworkRequest request(url);request.setAttribute(QNetworkRequest::RedirectPolicyAttribute,QNetworkRequest::NoLessSafeRedirectPolicy);auto* reply=network->get(request);statusBar()->showMessage("Downloading WebCom update…");
-    connect(reply,&QNetworkReply::finished,this,[this,reply,network,expectedSha256,expectedBytes]{
+    if(!url.isValid()||url.scheme()!=QStringLiteral("https")||expectedBytes<=0||expectedBytes>1024ll*1024ll*1024ll)return;
+    const QString directory=QStandardPaths::writableLocation(QStandardPaths::DownloadLocation);
+    if(directory.isEmpty()||!QDir().mkpath(directory)){
+        QMessageBox::warning(this,"Updates","The Downloads folder could not be created.");return;
+    }
+    // Deterministic trusted name, never a path supplied by an HTTP response.
+    const QString base=QStringLiteral("WebCom-v3-update-")+QString::fromLatin1(expectedSha256.left(16));
+    QString destination=directory+"/"+base+QStringLiteral(".AppImage");
+    for(int i=1;QFileInfo::exists(destination)&&i<=100;++i)
+        destination=directory+"/"+base+"-"+QString::number(i)+QStringLiteral(".AppImage");
+    if(QFileInfo::exists(destination)){
+        QMessageBox::warning(this,"Updates","Too many downloaded copies of this update already exist.");return;
+    }
+    struct DownloadState {
+        explicit DownloadState(const QString& path):file(path){}
+        QSaveFile file;
+        QCryptographicHash hash{QCryptographicHash::Sha256};
+        qint64 received=0;
+        QString failure;
+    };
+    auto state=std::make_shared<DownloadState>(destination);
+    if(!state->file.open(QIODevice::WriteOnly)){
+        QMessageBox::warning(this,"Updates","Cannot safely create the update file in Downloads.");return;
+    }
+    auto* network=new QNetworkAccessManager(this);
+    QNetworkRequest request(url);
+    request.setAttribute(QNetworkRequest::RedirectPolicyAttribute,QNetworkRequest::NoLessSafeRedirectPolicy);
+    request.setTransferTimeout(120000);
+    auto* reply=network->get(request);
+    reply->setReadBufferSize(256*1024); // prevent a huge package from filling browser memory
+    statusBar()->showMessage("Downloading and verifying publisher-signed WebCom update...");
+    const auto consume=[reply,state,expectedBytes]{
+        while(reply->bytesAvailable()>0 && state->failure.isEmpty()){
+            const QByteArray chunk=reply->read(qMin<qint64>(reply->bytesAvailable(),256*1024));
+            if(chunk.isEmpty())break;
+            if(static_cast<qint64>(chunk.size())>expectedBytes-state->received){
+                state->failure=QStringLiteral("Update response exceeded signed size bound");
+                state->file.cancelWriting();reply->abort();return;
+            }
+            if(state->file.write(chunk)!=chunk.size()){
+                state->failure=QStringLiteral("Could not safely write the downloaded update");
+                state->file.cancelWriting();reply->abort();return;
+            }
+            state->hash.addData(chunk);
+            state->received+=chunk.size();
+        }
+    };
+    connect(reply,&QIODevice::readyRead,this,consume);
+    connect(reply,&QNetworkReply::finished,this,[this,reply,network,state,consume,expectedSha256,expectedBytes,destination]{
+        consume();
         const auto cleanup=[&]{reply->deleteLater();network->deleteLater();};
-        if(reply->error()!=QNetworkReply::NoError){QMessageBox::warning(this,"Updates","Update download failed: "+reply->errorString());cleanup();return;}
-        if(reply->url().scheme()!=QStringLiteral("https")){QMessageBox::warning(this,"Updates","Update download refused a non-HTTPS redirect.");cleanup();return;}
-        const QByteArray payload=reply->readAll();const QString sourceName=QFileInfo(reply->url().path()).fileName();cleanup();
-        if(payload.size()!=expectedBytes){QMessageBox::warning(this,"Updates","Downloaded package size does not match the Stable manifest. The file was discarded.");return;}
-        const QByteArray actual=QCryptographicHash::hash(payload,QCryptographicHash::Sha256).toHex();if(actual!=expectedSha256){QMessageBox::warning(this,"Updates","Downloaded package SHA-256 does not match the Stable manifest. The file was discarded.");return;}
-        QString name=sourceName;if(name.isEmpty()||name.contains('/')||name.contains('\\'))name=QStringLiteral("WebCom-v3-Linux-update");const QString directory=QStandardPaths::writableLocation(QStandardPaths::DownloadLocation);QDir().mkpath(directory);const QString destination=directory+"/"+name;
-        QSaveFile file(destination);if(!file.open(QIODevice::WriteOnly)||file.write(payload)!=payload.size()||!file.commit()){QMessageBox::warning(this,"Updates","The verified update could not be saved to Downloads.");return;}
-        QMessageBox::information(this,"Update verified","The update was downloaded and SHA-256 verified:\n"+destination+"\n\nWebCom will not install it automatically. Close the browser and install the package using your normal Linux package/AppImage workflow.");
+        if(!state->failure.isEmpty()||reply->error()!=QNetworkReply::NoError||reply->url().scheme()!=QStringLiteral("https")){
+            const QString message=state->failure.isEmpty()?reply->errorString():state->failure;
+            state->file.cancelWriting();QMessageBox::warning(this,"Updates","Update download failed: "+message);cleanup();return;
+        }
+        if(state->received!=expectedBytes||state->hash.result().toHex()!=expectedSha256){
+            state->file.cancelWriting();QMessageBox::warning(this,"Updates","Downloaded update size or SHA-256 differs from the signed manifest. No file was saved.");cleanup();return;
+        }
+        if(!state->file.commit()){
+            QMessageBox::warning(this,"Updates","The verified update could not be saved to Downloads.");cleanup();return;
+        }
+        cleanup();
+        QMessageBox::information(this,"Update verified","Signed manifest and downloaded AppImage verified:\n"+destination+"\n\nWebCom will not install it automatically. Close the browser before updating.");
     });
 }
 

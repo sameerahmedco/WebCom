@@ -8,6 +8,7 @@ args=parser.parse_args()
 def run(cmd, cwd=root, env=None):
     print('+',' '.join(map(str,cmd)))
     subprocess.check_call(list(map(str,cmd)),cwd=cwd,env=env)
+run([sys.executable,root/'scripts'/'check-public-source.py'])
 run([sys.executable,root/'check-dual-repo.py'])
 run([sys.executable,root/'check-host-parity.py'])
 run([sys.executable,root/'sync-shared.py'])

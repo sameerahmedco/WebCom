@@ -2,6 +2,7 @@
 #include "core.h"
 #include <QStandardPaths>
 #include <QDir>
+#include <QSaveFile>
 #include <fstream>
 #include <sstream>
 #include <system_error>
@@ -28,8 +29,24 @@ std::vector<HistoryRecord> LoadHistoryFile(const std::filesystem::path& root,con
     return out;
 }
 bool SaveHistoryFile(const std::filesystem::path& root,const std::string& profile,const std::vector<HistoryRecord>& entries){
-    std::error_code ec;std::filesystem::create_directories(root,ec);if(ec)return false;const auto path=HistoryPath(root,profile);const auto temp=path.string()+".tmp";std::ofstream out(temp,std::ios::binary|std::ios::trunc);if(!out)return false;
-    for(const auto& item:entries){std::string u(item.url.begin(),item.url.end()),t(item.title.begin(),item.title.end());out<<item.visited_ms<<'\t'<<EscapeField(u)<<'\t'<<EscapeField(t)<<'\n';}
-    out.close();if(!out){std::filesystem::remove(temp,ec);return false;}std::filesystem::rename(temp,path,ec);if(ec){std::filesystem::remove(path,ec);ec.clear();std::filesystem::rename(temp,path,ec);}return !ec;
+    std::error_code ec;
+    std::filesystem::create_directories(root,ec);
+    if(ec)return false;
+    // QSaveFile creates a unique same-directory temporary file and atomically
+    // commits it only after every write succeeds. Never remove the old history
+    // to work around a failed rename: it must survive failed disk writes.
+    const auto path=HistoryPath(root,profile);
+    QSaveFile out(QString::fromStdString(path.string()));
+    out.setDirectWriteFallback(false);
+    if(!out.open(QIODevice::WriteOnly))return false;
+    for(const auto& item:entries){
+        std::string u(item.url.begin(),item.url.end()),t(item.title.begin(),item.title.end());
+        const std::string line=std::to_string(item.visited_ms)+'\t'+EscapeField(u)+'\t'+EscapeField(t)+'\n';
+        if(out.write(line.data(),static_cast<qint64>(line.size()))!=static_cast<qint64>(line.size())){
+            out.cancelWriting();
+            return false;
+        }
+    }
+    return out.commit();
 }
 }

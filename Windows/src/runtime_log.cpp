@@ -1,4 +1,5 @@
 #include "runtime_log.h"
+#include "atomic_file_write.h"
 
 #include <algorithm>
 #include <chrono>
@@ -74,9 +75,16 @@ bool RotateIfNeeded(const std::filesystem::path& root, std::size_t incoming, std
     if (ec) return Fail(error, "Runtime log size could not be read.");
     if (size + incoming <= kMaxCurrentLog) return true;
     const auto previous = PreviousLog(root);
-    std::filesystem::remove(previous, ec); ec.clear();
+    // Replace the previous log in one operation. Deleting it first could erase
+    // the last useful crash log if rotation fails (e.g. locked target on Windows).
+#ifdef _WIN32
+    if (!MoveFileExW(current.c_str(), previous.c_str(),
+                     MOVEFILE_REPLACE_EXISTING | MOVEFILE_WRITE_THROUGH))
+        return Fail(error, "Runtime log could not be rotated.");
+#else
     std::filesystem::rename(current, previous, ec);
     if (ec) return Fail(error, "Runtime log could not be rotated.");
+#endif
     return true;
 }
 
@@ -94,22 +102,15 @@ bool SaveSessionState(const std::filesystem::path& root, const RuntimeSessionSta
     std::error_code ec;
     std::filesystem::create_directories(LogDir(root), ec);
     if (ec) return Fail(error, "Runtime log directory could not be created.");
-    const auto path = SessionStatePath(root);
-    auto temp = path; temp += ".tmp";
-    {
-        std::ofstream output(temp, std::ios::binary | std::ios::trunc);
-        if (!output) return Fail(error, "Runtime session state could not be written.");
-        output << kSessionHeader << "\nrunning\t" << (state.running ? '1' : '0')
+    std::ostringstream serialized;
+    serialized << kSessionHeader << "\nrunning\t" << (state.running ? '1' : '0')
                << "\nversion\t" << state.version << "\nsequence\t" << state.sequence << "\n";
-        if (!output) return Fail(error, "Runtime session state could not be completed.");
-    }
-    std::filesystem::rename(temp, path, ec);
-    if (ec) {
-        std::filesystem::remove(path, ec); ec.clear();
-        std::filesystem::rename(temp, path, ec);
-    }
-    if (ec) { std::filesystem::remove(temp, ec); return Fail(error, "Runtime session state could not be replaced."); }
-    return true;
+    if (!serialized) return Fail(error, "Runtime session state could not be serialized.");
+    // Use an exclusive same-directory temporary file and an atomic replacement.
+    // A predictable session-state.v1.tmp and delete-before-rename fallback
+    // could overwrite a stale temporary file and destroy the previous marker.
+    return AtomicWritePrivateTextFile(SessionStatePath(root), serialized.str(), error,
+                                      "runtime session state");
 }
 
 } // namespace

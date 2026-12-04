@@ -206,7 +206,7 @@ HWND TabStrip(HWND owner) {
     HWND result = nullptr;
     EnumChildWindows(owner, [](HWND child, LPARAM data) -> BOOL {
         IAccessible* accessible = nullptr;
-        if (FAILED(AccessibleObjectFromWindow(child, OBJID_CLIENT, IID_IAccessible,
+        if (FAILED(AccessibleObjectFromWindow(child, static_cast<DWORD>(OBJID_CLIENT), IID_IAccessible,
                                              reinterpret_cast<void**>(&accessible))) || !accessible) return TRUE;
         VARIANT self{};
         self.vt = VT_I4;

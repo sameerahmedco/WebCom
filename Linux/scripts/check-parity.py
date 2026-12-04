@@ -49,7 +49,7 @@ required_host={
     'New Tab shortcuts':'AddHomeShortcut',
     'ad blocker exceptions':'SaveAdBlockerSiteExceptions',
     'safe update check':'checkForUpdates()',
-    'verified update download':'QCryptographicHash::hash',
+    'verified update download':'state->hash.addData(chunk)',
     'tab search':'showTabSearch()',
     'reopen closed tab':'reopenClosedTab()',
     'tab context menu':'showTabContextMenu',
@@ -67,7 +67,7 @@ required_host={
 for label,token in required_host.items():
     if token not in host and token not in profile:
         errors.append(f'Linux host missing feature invariant: {label} ({token})')
-for token in [r'WEBCOM_LINUX_RELEASE\t1','scheme()!=QStringLiteral("https")','Downloaded package SHA-256 does not match','will not install it automatically']:
+for token in [r'WEBCOM_LINUX_RELEASE\t1','scheme()!=QStringLiteral("https")','state->hash.result().toHex()!=expectedSha256','will not install it automatically']:
     if token not in host: errors.append(f'Linux update safety invariant missing: {token}')
 for token in ['QWebEngineProfile','PersistentPermissionsPolicy::StoreOnDisk','setUrlRequestInterceptor','extensionManager()']:
     if token not in profile: errors.append(f'Linux profile host missing Qt WebEngine invariant: {token}')

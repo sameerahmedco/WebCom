@@ -107,6 +107,64 @@ void AddLineFindings(const fs::path& file, std::string_view text, std::vector<Fi
         }
     }
 }
+// Catch C++ literal newlines before /WX causes hundreds of follow-on diagnostics.
+// Raw R"tag(...)tag" strings and comments are intentionally excluded.
+void AddQuotedLiteralFindings(const fs::path& file, std::string_view text,
+                              std::vector<Finding>& findings, std::size_t& checks) {
+    enum class State { Code, LineComment, BlockComment, String, Character };
+    State state = State::Code;
+    std::size_t line = 1;
+    std::size_t literal_line = 1;
+    for (std::size_t i = 0; i < text.size(); ++i) {
+        const char ch = text[i];
+        const char next = i + 1 < text.size() ? text[i + 1] : '\0';
+        if (state == State::Code) {
+            if (ch == '/' && next == '/') { state = State::LineComment; ++i; continue; }
+            if (ch == '/' && next == '*') { state = State::BlockComment; ++i; continue; }
+            if (ch == 'R' && next == '"') {
+                const auto open = text.find('(', i + 2);
+                if (open != std::string_view::npos && open - (i + 2) <= 16 &&
+                    text.substr(i + 2, open - (i + 2)).find('\n') == std::string_view::npos) {
+                    const std::string ending = ")" + std::string(text.substr(i + 2, open - (i + 2))) + '"';
+                    const auto close = text.find(ending, open + 1);
+                    if (close != std::string_view::npos) {
+                        const auto end = close + ending.size();
+                        line += static_cast<std::size_t>(std::count(text.begin() + i, text.begin() + end, '\n'));
+                        i = end - 1;
+                        continue;
+                    }
+                }
+            }
+            // Apostrophes in C++ digit-separated integer literals are not character quotes.
+            if (ch == '\'' && i > 0 && std::isdigit(static_cast<unsigned char>(text[i - 1])) &&
+                std::isalnum(static_cast<unsigned char>(next))) continue;
+            if (ch == '"' || ch == '\'') {
+                literal_line = line;
+                ++checks;
+                state = ch == '"' ? State::String : State::Character;
+            }
+        } else if (state == State::LineComment) {
+            if (ch == '\n') state = State::Code;
+        } else if (state == State::BlockComment) {
+            if (ch == '*' && next == '/') { state = State::Code; ++i; }
+        } else {
+            if (ch == '\\' && next != '\0') {
+                if (next == '\n') ++line;
+                ++i;
+                continue;
+            }
+            if ((state == State::String && ch == '"') ||
+                (state == State::Character && ch == '\'')) state = State::Code;
+            else if (ch == '\n') {
+                findings.push_back({file, literal_line,
+                    "unescaped newline in a quoted C++ literal; use escaped \\n inside one string"});
+                state = State::Code;
+            }
+        }
+        if (ch == '\n') ++line;
+    }
+}
+
 } // namespace
 
 int main(int argc, char** argv) {
@@ -152,6 +210,7 @@ int main(int argc, char** argv) {
             ++cookie_calls; cookie_file = relative; cookie_offset = search; ++search;
         }
         AddLineFindings(relative, text, findings);
+        AddQuotedLiteralFindings(relative, text, findings, checks);
     }
 
     ++checks;
@@ -407,12 +466,26 @@ int main(int argc, char** argv) {
         for (const auto& [token, message] : std::array<std::pair<std::string_view,std::string_view>,4>{{
             {"constexpr std::uint64_t delays[]{15, 30, 60, 120, 300}", "update retry delays must remain bounded and deterministic"},
             {"consecutive_failures < 32u", "update retry failure count must remain bounded"},
-            {R"(temp += ".tmp")", "update retry state must be written atomically through a temporary file"},
+            {R"(AtomicWritePrivateTextFile(root / "update-retry.v1")", "update retry state must use crash-safe atomic replacement"},
             {"retry_after_unix_seconds", "update retry state must persist an explicit retry deadline"}
         }}) {
             ++checks;
             if (update_retry.find(token) == std::string::npos) findings.push_back({"src/update_retry_model.cpp", 0, std::string(message)});
         }
+    }
+
+    // Update persistence writers must never resurrect the previous predictable
+    // temp-file and delete-before-rename fallback.
+    for (const auto& [file, required] : std::array<std::pair<std::string_view, std::string_view>,3>{{
+             {"update_retry_model.cpp", "AtomicWritePrivateTextFile(root / \"update-retry.v1\""},
+             {"update_automation_model.cpp", "AtomicWritePrivateTextFile(root / \"update-automation.v1\""},
+             {"update_recovery_model.cpp", "AtomicWritePrivateTextFile(MetadataPath(root)"}
+         }}) {
+        const auto source = ReadAll(root / "src" / std::string(file));
+        ++checks;
+        if (source.find(required) == std::string::npos ||
+            source.find("std::filesystem::remove(path") != std::string::npos)
+            findings.push_back({"src/" + std::string(file), 0, "update metadata must use atomic replacement without delete-before-rename"});
     }
 
     const auto reliability_report = ReadAll(root / "src" / "reliability_report_model.cpp");
@@ -1638,6 +1711,7 @@ int main(int argc, char** argv) {
         if (public_beta_script.find(token) == std::string::npos)
             findings.push_back({"scripts/Build-PublicBeta.ps1", 0, std::string(message)});
     }
+    const auto version_history = ReadAll(root / "docs" / "RELEASE-NOTES.md");
     const auto resource_script = ReadAll(root / "resources" / "webcom.rc");
     const auto installer_script = ReadAll(root / "installer" / "WebCom.iss");
     for (const auto& [token, message] : std::array<std::pair<std::string_view,std::string_view>,9>{{
@@ -1660,8 +1734,8 @@ int main(int argc, char** argv) {
     for (const auto& [text, token, file, message] : std::array<std::tuple<std::string_view,std::string_view,std::string_view,std::string_view>,7>{{
         {cmake_source, "project(WebCom VERSION 3.0.0", "CMakeLists.txt", "current WebCom product version must remain 3.0.0"},
         {app_source, "kWebComVersion = \"3.0.0\"", "src/app.cpp", "runtime product version must remain 3.0.0"},
-        {readme_source, "WebCom v3", "README.md", "public README must identify the current product generation as WebCom v3"},
-        {readme_source, "machine-readable semantic versioning uses **3.0.0**", "README.md", "README must document v3/3.0.0 versioning policy"},
+        {readme_source, "<h1 align=\"center\">WebCom for Windows</h1>", "README.md", "Windows README must present WebCom as a desktop browser"},
+        {version_history, "Current machine-readable release version: `3.0.0`.", "docs/RELEASE-NOTES.md", "internal release notes must retain the machine-readable product version"},
         {build_script, "WebCom-v3-Windows-", "scripts/Build.ps1", "portable package names must identify WebCom v3"},
         {resource_script, "VALUE \"ProductVersion\", \"3.0.0", "resources/webcom.rc", "Windows version resources must identify WebCom 3.0.0"},
         {installer_script, "#define AppVersion \"3.0.0\"", "installer/WebCom.iss", "installer default product version must identify WebCom 3.0.0"}

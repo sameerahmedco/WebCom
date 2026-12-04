@@ -1,4 +1,5 @@
 #include "update_model.h"
+#include "atomic_file_write.h"
 
 #include <algorithm>
 #include <array>
@@ -317,25 +318,15 @@ bool SaveUpdateTransaction(const std::filesystem::path& root, const UpdateTransa
         if (state.phase != UpdateTransactionPhase::AwaitingHealthCheck && state.failed_health_starts != 0)
             return Fail(error, "Only health-check state may retain failed-start counts.");
     }
-    std::error_code ec; std::filesystem::create_directories(root, ec);
-    if (ec) return Fail(error, "Could not create the WebCom data directory.");
-    const auto path=root/"update-state.v1"; const auto temp=root/"update-state.v1.tmp";
-    {
-        std::ofstream output(temp,std::ios::binary|std::ios::trunc);
-        if(!output) return Fail(error,"Could not write update transaction state.");
-        output << kTransactionHeader << "\n"
-               << "phase\t" << UpdateTransactionPhaseName(state.phase) << "\n"
-               << "target\t" << state.target_version << "\n"
-               << "previous\t" << state.previous_version << "\n"
-               << "sha256\t" << Lower(state.package_sha256) << "\n"
-               << "size\t" << state.package_size << "\n"
-               << "failures\t" << state.failed_health_starts << "\n";
-        if(!output) return Fail(error,"Could not finish update transaction state.");
-    }
-    std::filesystem::rename(temp,path,ec);
-    if(ec){std::filesystem::remove(path,ec);ec.clear();std::filesystem::rename(temp,path,ec);}
-    if(ec){std::filesystem::remove(temp,ec);return Fail(error,"Could not replace update transaction state.");}
-    return true;
+    const auto path = root / "update-state.v1";
+    std::string content = std::string(kTransactionHeader) + "\n" +
+        "phase\t" + UpdateTransactionPhaseName(state.phase) + "\n" +
+        "target\t" + state.target_version + "\n" +
+        "previous\t" + state.previous_version + "\n" +
+        "sha256\t" + Lower(state.package_sha256) + "\n" +
+        "size\t" + std::to_string(state.package_size) + "\n" +
+        "failures\t" + std::to_string(state.failed_health_starts) + "\n";
+    return AtomicWritePrivateTextFile(path, content, error, "update transaction state");
 }
 
 UpdateSettings LoadUpdateSettings(const std::filesystem::path& root) {
@@ -374,23 +365,11 @@ UpdateSettings LoadUpdateSettings(const std::filesystem::path& root) {
 }
 
 bool SaveUpdateSettings(const std::filesystem::path& root, const UpdateSettings& settings, std::string* error) {
-    std::error_code ec;
-    std::filesystem::create_directories(root, ec);
-    if (ec) return Fail(error, "Could not create the WebCom data directory.");
     const auto path = root / "updates.v1";
-    const auto temp = root / "updates.v1.tmp";
-    {
-        std::ofstream output(temp, std::ios::binary | std::ios::trunc);
-        if (!output) return Fail(error, "Could not write update settings.");
-        output << kHeaderV3 << "\nchannel\t" << ReleaseChannelName(settings.channel)
-               << "\nchecks_enabled\t" << (settings.checks_enabled ? "1" : "0")
-               << "\nautomatic_downloads\t" << (settings.checks_enabled && settings.automatic_downloads ? "1" : "0") << "\n";
-        if (!output) return Fail(error, "Could not finish update settings.");
-    }
-    std::filesystem::rename(temp, path, ec);
-    if (ec) { std::filesystem::remove(path, ec); ec.clear(); std::filesystem::rename(temp, path, ec); }
-    if (ec) { std::filesystem::remove(temp, ec); return Fail(error, "Could not replace update settings."); }
-    return true;
+    const std::string content = std::string(kHeaderV3) + "\nchannel\t" + ReleaseChannelName(settings.channel) +
+        "\nchecks_enabled\t" + (settings.checks_enabled ? "1" : "0") +
+        "\nautomatic_downloads\t" + (settings.checks_enabled && settings.automatic_downloads ? "1" : "0") + "\n";
+    return AtomicWritePrivateTextFile(path, content, error, "update settings");
 }
 
 } // namespace webcom

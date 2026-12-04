@@ -71,6 +71,10 @@ if (-not $OutputDirectory) {
 }
 $OutputDirectory = $ExecutionContext.SessionState.Path.GetUnresolvedProviderPathFromPSPath($OutputDirectory)
 New-Item -ItemType Directory -Path $OutputDirectory -Force | Out-Null
+# A failed rerun must not leave stale success evidence in its output folder.
+foreach ($oldEvidence in 'windows-acceptance.json','memory-one-tab.json','memory-one-tab.csv') {
+    Remove-Item -LiteralPath (Join-Path $OutputDirectory $oldEvidence) -Force -ErrorAction SilentlyContinue
+}
 
 $buildLog = Join-Path $repositoryRoot 'build-last.log'
 $buildDirectory = Join-Path $repositoryRoot "build\windows-$Architecture-$Configuration"
@@ -149,7 +153,10 @@ if (-not $SkipUiReplay) {
 
 $hostArchitecture = if ($env:PROCESSOR_ARCHITEW6432) { $env:PROCESSOR_ARCHITEW6432 } else { $env:PROCESSOR_ARCHITECTURE }
 $crossTarget = ($Architecture -eq 'ARM64' -and $hostArchitecture -notmatch '^ARM64$')
-$smokeResult = [ordered]@{ skipped = [bool]($SkipRuntimeSmoke -or $crossTarget); windowReady = $false; webViewProcessCount = 0; exitCode = $null; qaRoot = '' }
+if ($MeasureMemory -and ($SkipRuntimeSmoke -or $crossTarget)) {
+    Fail 'memory acceptance cannot be skipped when -MeasureMemory is requested'
+}
+$smokeResult = [ordered]@{ skipped = [bool]($SkipRuntimeSmoke -or $crossTarget); windowReady = $false; webViewProcessCount = 0; domJavascriptVerified = $false; exitCode = $null; qaRoot = '' }
 $qaRoot = $null
 $browserProcess = $null
 $previousQaMode = $env:WEBCOM_QA_MODE
@@ -160,7 +167,12 @@ try {
         New-Item -ItemType Directory -Path $qaRoot -Force | Out-Null
         $smokeResult.qaRoot = $qaRoot
         $smokePage = Join-Path $qaRoot 'smoke.html'
-        '<!doctype html><meta charset="utf-8"><title>WebCom acceptance</title><h1>WebCom acceptance</h1><p>Local WebView2 smoke page.</p>' | Set-Content -LiteralPath $smokePage -Encoding UTF8
+        $domProof = Join-Path $qaRoot 'native-dom-proof.json'
+        $domNonce = [Guid]::NewGuid().ToString('N')
+        # The packaged WebView2 browser must execute JS against this fixture.
+        # A visible window or an idle WebView2 process cannot satisfy QA.
+        $fixture = "<!doctype html><meta charset='utf-8'><title>WebCom acceptance</title><h1>WebCom acceptance</h1><span id='webcom-qa-nonce'>$domNonce</span>"
+        Set-Content -LiteralPath $smokePage -Value $fixture -Encoding UTF8 -NoNewline
         $env:WEBCOM_QA_MODE = '1'
         $arguments = @(
             '--qa-data-root', (Quote-Arg $qaRoot),
@@ -175,10 +187,22 @@ try {
             if ($browserProcess.HasExited) { Fail "packaged browser exited during smoke startup with $($browserProcess.ExitCode)" }
             if ($browserProcess.MainWindowHandle -ne 0) { $smokeResult.windowReady = $true }
             $smokeResult.webViewProcessCount = Get-DescendantWebViewCount $browserProcess.Id
-            if ($smokeResult.windowReady -and $smokeResult.webViewProcessCount -gt 0) { break }
+            if (Test-Path -LiteralPath $domProof -PathType Leaf) {
+                try {
+                    $rendered = Get-Content -LiteralPath $domProof -Raw -Encoding UTF8 | ConvertFrom-Json -ErrorAction Stop
+                } catch {
+                    Fail 'packaged browser wrote malformed native DOM/JavaScript proof'
+                }
+                if ($rendered -cne "${domNonce}:42") {
+                    Fail 'packaged browser DOM/JavaScript proof did not match the isolated fixture nonce'
+                }
+                $smokeResult.domJavascriptVerified = $true
+            }
+            if ($smokeResult.windowReady -and $smokeResult.webViewProcessCount -gt 0 -and $smokeResult.domJavascriptVerified) { break }
         } while ([DateTime]::UtcNow -lt $deadline)
         if (-not $smokeResult.windowReady) { Fail 'packaged browser did not create a top-level window within 30 seconds' }
         if ($smokeResult.webViewProcessCount -le 0) { Fail 'packaged browser window opened but no descendant WebView2 runtime process was observed' }
+        if (-not $smokeResult.domJavascriptVerified) { Fail 'packaged browser did not render and execute JavaScript against the isolated WebView2 DOM fixture' }
 
         if ($MeasureMemory) {
             $memoryCsv = Join-Path $OutputDirectory 'memory-one-tab.csv'
@@ -186,7 +210,10 @@ try {
             $measure = Join-Path $PSScriptRoot 'Measure-WebComMemory.ps1'
             $memoryStdout = Join-Path $OutputDirectory 'memory.stdout.txt'
             $memoryStderr = Join-Path $OutputDirectory 'memory.stderr.txt'
-            $powerShellExe = Join-Path $PSHOME 'powershell.exe'
+            # The CI host may run PowerShell 7 (pwsh.exe) instead of Windows
+            # PowerShell 5.1; launch the actual current executable.
+            $powerShellExe = (Get-Process -Id $PID -ErrorAction Stop).Path
+            Ensure-File $powerShellExe 'PowerShell memory-test host'
             $memoryArguments = @(
                 '-NoLogo','-NoProfile','-ExecutionPolicy','Bypass','-File',(Quote-Arg $measure),
                 '-RootProcessId',[string]$browserProcess.Id,
@@ -194,6 +221,7 @@ try {
                 '-IntervalSeconds','2',
                 '-WarmupSeconds',[string]$MemoryWarmupSeconds,
                 '-Scenario','one-tab',
+                '-RequireWebViewProcess',
                 '-WorkingSetBudgetMiB',[string]$WorkingSetBudgetMiB,
                 '-PrivateCommitBudgetMiB',[string]$PrivateCommitBudgetMiB,
                 '-CsvPath',(Quote-Arg $memoryCsv),
@@ -220,6 +248,18 @@ finally {
     if ($qaRoot) { Remove-Item -LiteralPath $qaRoot -Recurse -Force -ErrorAction SilentlyContinue }
 }
 
+# Bind acceptance to ALL critical files in the produced portable bundle.
+# Executable-only reconciliation would miss an obsolete loader, altered blocker,
+# or stale UI replay binary added after the local acceptance run.
+$blockerFileHashes = [ordered]@{}
+foreach ($asset in 'manifest.json','network-rules.json','site-config.js','web-ads.css','youtube.css','youtube-player.js') {
+    $blockerFileHashes[$asset] = (Get-FileHash -LiteralPath (Join-Path $extensionRoot $asset) -Algorithm SHA256).Hash.ToLowerInvariant()
+}
+$packageIntegrity = [ordered]@{
+    webView2LoaderSha256 = (Get-FileHash -LiteralPath $loaderDll -Algorithm SHA256).Hash.ToLowerInvariant()
+    uiReplaySha256 = $(if (-not $SkipUiReplay) { (Get-FileHash -LiteralPath $uiTests -Algorithm SHA256).Hash.ToLowerInvariant() } else { '' })
+    blockerFilesSha256 = $blockerFileHashes
+}
 $summary = [ordered]@{
     schema = 'webcom-windows-acceptance-v1'
     generatedAt = (Get-Date).ToString('o')
@@ -237,6 +277,7 @@ $summary = [ordered]@{
         bytes = (Get-Item -LiteralPath $webComExe).Length
     }
     blocker = [ordered]@{ manifestVersion = [int]$extensionManifest.manifest_version; packaged = $true }
+    packageIntegrity = $packageIntegrity
     nativeUiReplay = $uiResult
     runtimeSmoke = $smokeResult
     memoryReport = $(if ($MeasureMemory) { Join-Path $OutputDirectory 'memory-one-tab.json' } else { '' })

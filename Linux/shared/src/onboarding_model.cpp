@@ -1,4 +1,5 @@
 #include "onboarding_model.h"
+#include "atomic_file_write.h"
 
 #include <fstream>
 #include <system_error>
@@ -8,10 +9,6 @@ namespace webcom {
 namespace {
 constexpr const char* kHeader = "WEBCOM_ONBOARDING\t1";
 
-bool Fail(std::string* error, std::string value) {
-    if (error) *error = std::move(value);
-    return false;
-}
 }
 
 OnboardingProgress BuildOnboardingProgress(bool default_browser, std::size_t bookmark_count,
@@ -45,28 +42,10 @@ OnboardingState LoadOnboardingState(const std::filesystem::path& root) {
 
 bool SaveOnboardingState(const std::filesystem::path& root, const OnboardingState& state,
                          std::string* error) {
-    std::error_code ec;
-    std::filesystem::create_directories(root, ec);
-    if (ec) return Fail(error, "Could not create the WebCom data directory.");
     const auto path = root / "onboarding.v1";
-    const auto temp = root / "onboarding.v1.tmp";
-    {
-        std::ofstream output(temp, std::ios::binary | std::ios::trunc);
-        if (!output) return Fail(error, "Could not write onboarding state.");
-        output << kHeader << "\nwelcome_seen\t" << (state.welcome_seen ? '1' : '0') << "\n";
-        if (!output) return Fail(error, "Could not finish onboarding state.");
-    }
-    std::filesystem::rename(temp, path, ec);
-    if (ec) {
-        std::filesystem::remove(path, ec);
-        ec.clear();
-        std::filesystem::rename(temp, path, ec);
-    }
-    if (ec) {
-        std::filesystem::remove(temp, ec);
-        return Fail(error, "Could not replace onboarding state.");
-    }
-    return true;
+    const std::string content = std::string(kHeader) + "\nwelcome_seen\t" +
+                                (state.welcome_seen ? "1" : "0") + "\n";
+    return AtomicWritePrivateTextFile(path, content, error, "onboarding state");
 }
 
 } // namespace webcom

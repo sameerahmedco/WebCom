@@ -397,6 +397,29 @@ if(BUILD_TESTING)
     endif()
     add_test(NAME webcom_onboarding_model_tests COMMAND webcom_onboarding_model_tests)
 
+    # Portable regressions for the same atomic state writer used by native
+    # Windows profile history, downloads and per-site ad blocker assets.
+    add_executable(webcom_private_state_file_tests tests/private_state_file_tests.cpp)
+    target_include_directories(webcom_private_state_file_tests PRIVATE "${CMAKE_CURRENT_SOURCE_DIR}/src")
+    target_compile_features(webcom_private_state_file_tests PRIVATE cxx_std_20)
+    if(MSVC)
+        target_compile_options(webcom_private_state_file_tests PRIVATE /W4 /permissive- /utf-8 /EHsc)
+    else()
+        target_compile_options(webcom_private_state_file_tests PRIVATE -Wall -Wextra -Wpedantic -Werror)
+    endif()
+    add_test(NAME webcom_private_state_file_tests COMMAND webcom_private_state_file_tests)
+
+    # Byte-for-byte, complete-or-no-change user exports, including ZIP files.
+    add_executable(webcom_user_export_file_tests tests/user_export_file_tests.cpp)
+    target_include_directories(webcom_user_export_file_tests PRIVATE "${CMAKE_CURRENT_SOURCE_DIR}/src")
+    target_compile_features(webcom_user_export_file_tests PRIVATE cxx_std_20)
+    if(MSVC)
+        target_compile_options(webcom_user_export_file_tests PRIVATE /W4 /WX /permissive- /utf-8 /EHsc)
+    else()
+        target_compile_options(webcom_user_export_file_tests PRIVATE -Wall -Wextra -Wpedantic -Werror)
+    endif()
+    add_test(NAME webcom_user_export_file_tests COMMAND webcom_user_export_file_tests)
+
     add_executable(webcom_runtime_log_tests tests/runtime_log_tests.cpp src/runtime_log.cpp)
     target_include_directories(webcom_runtime_log_tests PRIVATE "${CMAKE_CURRENT_SOURCE_DIR}/src")
     target_compile_features(webcom_runtime_log_tests PRIVATE cxx_std_20)

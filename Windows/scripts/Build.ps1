@@ -31,6 +31,21 @@ try {
         throw 'Building the browser requires Windows. Portable core tests can be built separately on Linux.'
     }
 
+    # A failing rebuild must not leave an obsolete browser ZIP available for
+    # accidental publication. Clear only this architecture's generated outputs,
+    # never other architecture packages, profiles, or source files.
+    $packageDirectoryName = if ($Architecture -eq 'x64') { 'WebCom' } else { 'WebCom-arm64' }
+    $packageDirectory = Join-Path $repositoryRoot "dist\$packageDirectoryName"
+    $packageZip = Join-Path $repositoryRoot "dist\WebCom-v3-Windows-$($Architecture.ToLowerInvariant()).zip"
+    foreach ($obsolete in @($packageDirectory, $packageZip)) {
+        if (Test-Path -LiteralPath $obsolete) {
+            Remove-Item -LiteralPath $obsolete -Recurse -Force -ErrorAction Stop
+        }
+        if (Test-Path -LiteralPath $obsolete) {
+            throw "Could not clear obsolete release output: $obsolete"
+        }
+    }
+
     $vswherePath = Join-Path ${env:ProgramFiles(x86)} 'Microsoft Visual Studio\Installer\vswhere.exe'
     if (-not (Test-Path -LiteralPath $vswherePath)) {
         throw 'Visual Studio C++ Build Tools were not found. Install Desktop development with C++, including CMake tools and a Windows SDK. See BUILDING.md.'
@@ -125,8 +140,7 @@ try {
         Write-Warning 'Portable and native UI tests skipped by request.'
     }
 
-    $packageDirectoryName = if ($Architecture -eq 'x64') { 'WebCom' } else { 'WebCom-arm64' }
-    $packageDirectory = Join-Path $repositoryRoot "dist\$packageDirectoryName"
+    # Re-create the clean stage after a successful compile and test pass.
     New-Item -ItemType Directory -Path $packageDirectory -Force | Out-Null
     foreach ($binaryName in @('WebCom.exe', 'WebView2Loader.dll')) {
         Copy-Item -LiteralPath (Join-Path $buildDirectory $binaryName) -Destination $packageDirectory -Force
@@ -138,7 +152,9 @@ try {
         Copy-Item -LiteralPath $extensionFile.FullName -Destination $adBlockerDestination -Force
     }
     $uiTestBinary = Join-Path $buildDirectory 'WebCom-ui-tests.exe'
-    if (Test-Path -LiteralPath $uiTestBinary) { Copy-Item -LiteralPath $uiTestBinary -Destination $packageDirectory -Force }
+    if (-not $SkipUiTests -and (Test-Path -LiteralPath $uiTestBinary)) {
+        Copy-Item -LiteralPath $uiTestBinary -Destination $packageDirectory -Force
+    }
     foreach ($licenseName in @('LICENSE', 'NOTICE')) {
         $licensePath = Join-Path $resolvedSdk "$licenseName.txt"
         if (Test-Path -LiteralPath $licensePath) {
@@ -217,8 +233,7 @@ try {
     & $verifyPackage @verifyArgs
     if ($LASTEXITCODE -ne 0) { throw "staged package verification exited with $LASTEXITCODE" }
 
-    $packageZip = Join-Path $repositoryRoot "dist\WebCom-v3-Windows-$($Architecture.ToLowerInvariant()).zip"
-    Compress-Archive -LiteralPath $packageDirectory -DestinationPath $packageZip -Force
+    Compress-Archive -LiteralPath $packageDirectory -DestinationPath $packageZip
     Write-Host ''
     Write-Host "Build complete: $(Join-Path $packageDirectory 'WebCom.exe')"
     Write-Host "Portable package: $packageZip"

@@ -27,6 +27,25 @@ int main(){
     Check(RecoveryPackagePath(root,"2.0.0").filename()=="WebCom-Setup-2.0.0-x64.exe","recovery package path deterministic");
     Check(RecoveryPackagePath(root,"../bad").empty(),"invalid recovery version cannot escape root");
     auto bad=meta;bad.sha256="bad";Check(!PreserveRecoveryPackage(root,bad,installer,&error),"invalid recovery hash rejected");
+    // Do not truncate or reuse an old predictable temporary file.
+    const auto old_temp = root / "Updates/recovery/recovery.v1.tmp";
+    {std::ofstream out(old_temp,std::ios::binary);out<<"untouched-old-temp";}
+    Check(PreserveRecoveryPackage(root,meta,installer,&error),"repeat recovery preservation uses unique temporary file");
+    {std::ifstream in(old_temp,std::ios::binary);std::string value;std::getline(in,value);
+     Check(value=="untouched-old-temp","legacy recovery temp is preserved");}
+    // If metadata cannot replace a directory, never remove the destination.
+    const auto metadata_path = root / "Updates/recovery/recovery.v1";
+    std::filesystem::remove(metadata_path,ec);
+    std::filesystem::create_directory(metadata_path,ec);
+    Check(!PreserveRecoveryPackage(root,meta,installer,&error),"blocked recovery metadata replacement rejected");
+    Check(std::filesystem::is_directory(metadata_path),"failed recovery metadata replacement preserves directory");
+    std::size_t temp_leaks=0;
+    for(const auto& entry:std::filesystem::directory_iterator(metadata_path.parent_path()))
+        if(entry.path().filename().string().starts_with("recovery.v1.tmp-"))++temp_leaks;
+    Check(temp_leaks==0,"failed recovery metadata write cleans up unique temporary file");
+    std::filesystem::remove(metadata_path,ec);
+    Check(PreserveRecoveryPackage(root,meta,installer,&error),"recovery metadata recovers after blocked replacement");
+
     {std::ofstream out(RecoveryPackagePath(root,"2.0.0"),std::ios::binary|std::ios::app);out<<"tamper";}
     Check(!LoadRecoveryPackage(root).has_value(),"recovery size mismatch fails closed");
     Check(ClearRecoveryPackage(root,&error),"recovery package clears");

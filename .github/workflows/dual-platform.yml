@@ -1,0 +1,158 @@
+name: WebCom dual-platform CI
+on: [push, pull_request, workflow_dispatch]
+permissions:
+  contents: read
+jobs:
+  parity:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - run: python3 scripts/check-public-source.py
+      - run: python3 -m unittest discover -s tests -p 'test_*.py'
+      - run: python3 check-dual-repo.py
+      - run: python3 check-host-parity.py
+      - run: python3 verify-source-hashes.py
+  linux-portable:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: Install Ed25519 verifier build dependency
+        run: sudo apt-get update && sudo apt-get install -y libssl-dev
+      - run: cmake -S Linux -B Linux/build-portable -G Ninja -DWEBCOM_BUILD_APP=OFF -DCMAKE_BUILD_TYPE=Release
+      - run: cmake --build Linux/build-portable --parallel 4
+      - run: ctest --test-dir Linux/build-portable --output-on-failure
+  windows:
+    runs-on: windows-2022
+    timeout-minutes: 55
+    defaults:
+      run:
+        working-directory: Windows
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - name: Build native Windows WebView2 browser and save MSVC preflight log
+        shell: pwsh
+        run: |
+          & .\build.cmd -Configuration Release -Architecture x64
+          if ($LASTEXITCODE -ne 0) { throw "Native Windows build failed with code $LASTEXITCODE" }
+      - name: Execute packaged Windows native UI, WebView2 runtime and 300 MiB one-tab memory acceptance
+        shell: pwsh
+        run: |
+          & .\scripts\Test-WindowsAcceptance.ps1 -Configuration Release -Architecture x64 -SkipBuild -MeasureMemory -MemorySamples 10 -WorkingSetBudgetMiB 300 -OutputDirectory acceptance\native-ci-x64
+          if ($LASTEXITCODE -ne 0) { throw "Native Windows acceptance failed with code $LASTEXITCODE" }
+      - name: Upload unsigned Windows build only after native acceptance passes
+        uses: actions/upload-artifact@v4
+        with:
+          name: webcom-v3-windows-unsigned-native-qa-not-for-public-release
+          path: Windows/dist/WebCom-v3-Windows-x64.zip
+          if-no-files-found: error
+          retention-days: 14
+      - name: Preserve actual Windows acceptance evidence (not a signed release)
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: webcom-v3-windows-native-acceptance
+          path: |
+            Windows/acceptance/native-ci-x64/
+            Windows/build-last.log
+            Windows/build/**/Testing/Temporary/LastTest.log
+          if-no-files-found: warn
+          retention-days: 14
+  linux-native:
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with: {python-version: '3.12'}
+      - name: Install native WebEngine and headless X11 runtime dependencies
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y libssl-dev ninja-build xvfb xauth weston libwayland-client0 libnss3 libgbm1 libopengl0 libegl1 libx11-xcb1 libxcb-cursor0 libxcb-icccm4 libxcb-image0 libxcb-keysyms1 libxcb-render-util0 libxcb-xinerama0 libxcb-xkb1 libxcb-shape0 libxcb-randr0 libxcb-util1 libxkbcommon-x11-0
+      - run: python -m pip install aqtinstall
+      - run: aqt install-qt linux desktop 6.11.3 linux_gcc_64 -m qtwebengine qtwebchannel qtpositioning qtwayland -O "$HOME/Qt"
+      - run: cmake -S Linux -B Linux/build -G Ninja -DCMAKE_PREFIX_PATH="$HOME/Qt/6.11.3/gcc_64" -DCMAKE_BUILD_TYPE=Release
+      - run: cmake --build Linux/build --parallel 4
+      - run: ctest --test-dir Linux/build --output-on-failure
+      - name: Refuse native QA switches outside a verified temporary profile root (X11)
+        run: |
+          export QT_PLUGIN_PATH="$HOME/Qt/6.11.3/gcc_64/plugins"
+          export LD_LIBRARY_PATH="$HOME/Qt/6.11.3/gcc_64/lib:${LD_LIBRARY_PATH:-}"
+          xvfb-run -a -s '-screen 0 1280x800x24' python3 Linux/scripts/test-qa-isolation.py --binary Linux/build/webcom
+      - name: Verify real Qt WebEngine page rendering in isolated private profile (X11)
+        run: |
+          export QT_PLUGIN_PATH="$HOME/Qt/6.11.3/gcc_64/plugins"
+          export LD_LIBRARY_PATH="$HOME/Qt/6.11.3/gcc_64/lib:${LD_LIBRARY_PATH:-}"
+          xvfb-run -a -s '-screen 0 1280x800x24' python3 Linux/scripts/test-native-acceptance.py --binary Linux/build/webcom --platform xcb --report Linux/native-acceptance-x11.json
+      - name: Create and audit unsigned Linux QA package (not a public release)
+        run: bash Linux/scripts/package-tarball.sh
+      - name: Verify the exact packaged normal-profile browser under X11 (300 MiB smoke gate)
+        run: |
+          export QT_PLUGIN_PATH="$HOME/Qt/6.11.3/gcc_64/plugins"
+          export LD_LIBRARY_PATH="$HOME/Qt/6.11.3/gcc_64/lib:${LD_LIBRARY_PATH:-}"
+          xvfb-run -a -s '-screen 0 1280x800x24' python3 Linux/scripts/test-release-candidate.py \
+            --archive Linux/dist/WebCom-v3-Linux-x86_64.tar.gz \
+            --expected-binary Linux/build/webcom \
+            --audit-report Linux/dist/linux-tarball-audit.json \
+            --platform xcb --smoke-mode normal --memory-budget-mib 300 \
+            --report Linux/native-release-candidate-x11.json
+      - name: Exercise the same packaged candidate in a real headless Wayland compositor
+        run: bash Linux/scripts/ci-wayland-smoke.sh
+      - name: Preserve unsigned QA candidate plus exact package evidence
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: webcom-v3-linux-unsigned-qa-candidate
+          path: |
+            Linux/native-acceptance-x11.json
+            Linux/native-release-candidate-x11.json
+            Linux/native-acceptance-wayland.json
+            Linux/native-release-candidate-wayland.json
+            Linux/native-wayland-compositor.log
+            Linux/dist/linux-tarball-audit.json
+            Linux/dist/WebCom-v3-Linux-x86_64.tar.gz
+          if-no-files-found: ignore
+
+  native-evidence-summary:
+    # Deliberately run even when native jobs fail, so failure/missing evidence
+    # generates a machine-readable BLOCKED status instead of going unreported.
+    needs: [windows, linux-native]
+    if: ${{ always() }}
+    runs-on: ubuntu-24.04
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@v4
+      - name: Download Windows native acceptance logs
+        if: ${{ needs.windows.result == 'success' }}
+        uses: actions/download-artifact@v4
+        with:
+          name: webcom-v3-windows-native-acceptance
+          path: evidence/windows
+      - name: Download packaged Windows unsigned QA ZIP
+        if: ${{ needs.windows.result == 'success' }}
+        uses: actions/download-artifact@v4
+        with:
+          name: webcom-v3-windows-unsigned-native-qa-not-for-public-release
+          path: evidence/windows-package
+      - name: Download Linux native X11/Wayland and package QA evidence
+        if: ${{ needs.linux-native.result == 'success' }}
+        uses: actions/download-artifact@v4
+        with:
+          name: webcom-v3-linux-unsigned-qa-candidate
+          path: evidence/linux
+      - name: Independently reconcile native artifacts and exact hashes
+        run: |
+          python3 scripts/verify-native-qa.py \
+            --windows-dir evidence/windows \
+            --windows-package-dir evidence/windows-package \
+            --linux-dir evidence/linux \
+            --report evidence/native-qa-summary.json
+      - name: Preserve BLOCKED or PASSED unsigned native QA summary
+        if: ${{ always() }}
+        uses: actions/upload-artifact@v4
+        with:
+          name: webcom-v3-native-qa-summary-not-release-approval
+          path: evidence/native-qa-summary.json
+          if-no-files-found: error
+          retention-days: 30

@@ -47,6 +47,24 @@ int main() {
         bad << "WEBCOM_UPDATE_AUTOMATION\t1\nlast_background_check\tnot-a-number\n";
     }
     Check(LoadUpdateAutomationState(root)==UpdateAutomationState{},"corrupt automation state fails closed");
+    // A stale legacy temp file must never be touched or reused.
+    const auto stale = root / "update-automation.v1.tmp";
+    { std::ofstream output(stale, std::ios::binary); output << "preserve-this"; }
+    UpdateAutomationState valid_state{};
+    Check(SaveUpdateAutomationState(root, valid_state, &error), "state write ignores legacy temp file");
+    { std::ifstream input(stale, std::ios::binary); std::string content;
+       std::getline(input, content); Check(content == "preserve-this", "legacy temp file was not overwritten"); }
+    // A destination directory blocks atomic rename. Never delete it to force success.
+    std::filesystem::remove(root / "update-automation.v1", ec);
+    std::filesystem::create_directory(root / "update-automation.v1", ec);
+    Check(!SaveUpdateAutomationState(root, valid_state, &error), "directory target is rejected without deletion");
+    Check(std::filesystem::is_directory(root / "update-automation.v1"), "blocked target remains intact");
+    std::size_t unexpected_temporaries = 0;
+    for (const auto& entry : std::filesystem::directory_iterator(root)) {
+        const auto filename = entry.path().filename().string();
+        if (filename.starts_with("update-automation.v1.tmp-") ) ++unexpected_temporaries;
+    }
+    Check(unexpected_temporaries == 0, "failed state save cleans up temporary file");
     std::filesystem::remove_all(root,ec);
     std::cout << checks << " checks, " << failures << " failures\n";
     return failures ? 1 : 0;

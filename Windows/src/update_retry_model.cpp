@@ -1,4 +1,5 @@
 #include "update_retry_model.h"
+#include "atomic_file_write.h"
 
 #include <algorithm>
 #include <cctype>
@@ -93,26 +94,12 @@ bool SaveUpdateRetryState(const std::filesystem::path& root, const UpdateRetrySt
     } else if (!ValidCategory(state.last_failure_category) || state.retry_after_unix_seconds == 0) {
         return Fail(error, "Update retry state is incomplete.");
     }
-    std::error_code ec;
-    std::filesystem::create_directories(root, ec);
-    if (ec) return Fail(error, "Could not create WebCom data directory for update retry state.");
-    const auto path = root / "update-retry.v1";
-    auto temp = path; temp += ".tmp";
-    {
-        std::ofstream output(temp, std::ios::binary | std::ios::trunc);
-        if (!output) return Fail(error, "Could not write update retry state.");
-        output << kHeader << "\nfailures\t" << state.consecutive_failures
-               << "\nretry_after\t" << state.retry_after_unix_seconds
-               << "\ncategory\t" << state.last_failure_category << "\n";
-        if (!output) return Fail(error, "Could not finish update retry state.");
-    }
-    std::filesystem::rename(temp, path, ec);
-    if (ec) {
-        std::filesystem::remove(path, ec); ec.clear();
-        std::filesystem::rename(temp, path, ec);
-    }
-    if (ec) { std::filesystem::remove(temp, ec); return Fail(error, "Could not replace update retry state."); }
-    return true;
+    const auto content = std::string(kHeader) + "\nfailures\t" +
+                         std::to_string(state.consecutive_failures) +
+                         "\nretry_after\t" + std::to_string(state.retry_after_unix_seconds) +
+                         "\ncategory\t" + state.last_failure_category + "\n";
+    return AtomicWritePrivateTextFile(root / "update-retry.v1", content, error,
+                                      "update retry state");
 }
 
 } // namespace webcom

@@ -5,6 +5,17 @@ option(WEBCOM_BUILD_APP "Build the native Qt WebEngine Linux browser" ON)
 option(WEBCOM_BUILD_TESTS "Build portable WebCom v3 model tests" ON)
 include(CTest)
 find_package(Python3 COMPONENTS Interpreter REQUIRED)
+# Ed25519 verification is required in public native builds. Portable tests
+# compile the same OpenSSL verifier wherever libcrypto is available.
+find_package(OpenSSL REQUIRED COMPONENTS Crypto)
+set(WEBCOM_LINUX_UPDATE_PUBKEY_HEX "" CACHE STRING "Ed25519 public key in hex; signed update checks are unavailable when empty")
+if(WEBCOM_LINUX_UPDATE_PUBKEY_HEX AND NOT WEBCOM_LINUX_UPDATE_PUBKEY_HEX MATCHES "^[0-9a-fA-F]+$")
+    message(FATAL_ERROR "WEBCOM_LINUX_UPDATE_PUBKEY_HEX must be 64 hexadecimal characters")
+endif()
+string(LENGTH "${WEBCOM_LINUX_UPDATE_PUBKEY_HEX}" WEBCOM_LINUX_KEY_LENGTH)
+if(WEBCOM_LINUX_KEY_LENGTH AND NOT WEBCOM_LINUX_KEY_LENGTH EQUAL 64)
+    message(FATAL_ERROR "WEBCOM_LINUX_UPDATE_PUBKEY_HEX must contain exactly 64 hexadecimal characters")
+endif()
 if(NOT WEBCOM_BUILD_TESTS)
   set(BUILD_TESTING OFF CACHE BOOL "" FORCE)
 endif()
@@ -20,10 +31,31 @@ else()
 endif()
 
 if(BUILD_TESTING)
+    add_executable(webcom_linux_update_signature_tests tests/update_signature_tests.cpp src/update_signature.cpp)
+    target_include_directories(webcom_linux_update_signature_tests PRIVATE "${CMAKE_CURRENT_SOURCE_DIR}/src")
+    target_compile_features(webcom_linux_update_signature_tests PRIVATE cxx_std_20)
+    target_compile_options(webcom_linux_update_signature_tests PRIVATE -Wall -Wextra -Wpedantic)
+    target_link_libraries(webcom_linux_update_signature_tests PRIVATE OpenSSL::Crypto)
+    add_test(NAME webcom_linux_update_signature_tests COMMAND webcom_linux_update_signature_tests)
+    add_executable(webcom_linux_download_safety_policy_tests tests/download_safety_policy_tests.cpp)
+    target_include_directories(webcom_linux_download_safety_policy_tests PRIVATE "${CMAKE_CURRENT_SOURCE_DIR}/src")
+    target_compile_features(webcom_linux_download_safety_policy_tests PRIVATE cxx_std_20)
+    add_test(NAME webcom_linux_download_safety_policy_tests COMMAND webcom_linux_download_safety_policy_tests)
+    add_test(NAME webcom_linux_signed_manifest_selftests
+             COMMAND ${Python3_EXECUTABLE} "${CMAKE_CURRENT_SOURCE_DIR}/scripts/tests/test_signed_manifest.py")
     add_test(NAME webcom_linux_host_source_preflight COMMAND ${Python3_EXECUTABLE} "${CMAKE_CURRENT_SOURCE_DIR}/scripts/test-host-source.py")
+    add_test(NAME webcom_linux_desktop_install_selftests COMMAND ${Python3_EXECUTABLE} "${CMAKE_CURRENT_SOURCE_DIR}/scripts/tests/test_desktop_install.py")
     add_test(NAME webcom_linux_parity_preflight COMMAND ${Python3_EXECUTABLE} "${CMAKE_CURRENT_SOURCE_DIR}/scripts/check-parity.py")
     add_test(NAME webcom_linux_native_acceptance_runner_selftests COMMAND ${Python3_EXECUTABLE} "${CMAKE_CURRENT_SOURCE_DIR}/scripts/tests/test_native_acceptance.py")
     add_test(NAME webcom_linux_package_audit_selftests COMMAND ${Python3_EXECUTABLE} "${CMAKE_CURRENT_SOURCE_DIR}/scripts/tests/test_package_audit.py")
+    add_test(NAME webcom_linux_release_candidate_gate_selftests COMMAND ${Python3_EXECUTABLE} "${CMAKE_CURRENT_SOURCE_DIR}/scripts/tests/test_release_candidate.py")
+    add_test(NAME webcom_linux_appimage_audit_selftests COMMAND ${Python3_EXECUTABLE} "${CMAKE_CURRENT_SOURCE_DIR}/scripts/tests/test_appimage_audit.py")
+    add_test(NAME webcom_linux_stable_appimage_gate_selftests COMMAND ${Python3_EXECUTABLE} "${CMAKE_CURRENT_SOURCE_DIR}/scripts/tests/test_stable_appimage.py")
+    add_test(NAME webcom_linux_appimage_runtime_gate_selftests COMMAND ${Python3_EXECUTABLE} "${CMAKE_CURRENT_SOURCE_DIR}/scripts/tests/test_appimage_runtime.py")
+    add_executable(webcom_linux_internal_navigation_policy_tests tests/internal_navigation_policy_tests.cpp)
+    target_include_directories(webcom_linux_internal_navigation_policy_tests PRIVATE "${CMAKE_CURRENT_SOURCE_DIR}/src")
+    target_compile_features(webcom_linux_internal_navigation_policy_tests PRIVATE cxx_std_20)
+    add_test(NAME webcom_linux_internal_navigation_policy_tests COMMAND webcom_linux_internal_navigation_policy_tests)
     add_executable(webcom_core_tests shared/tests/core_tests.cpp)
     target_link_libraries(webcom_core_tests PRIVATE webcom_core)
     if(MSVC)
@@ -506,7 +538,9 @@ if(WEBCOM_BUILD_APP)
         src/profile_runtime.cpp
         src/adblock_interceptor.cpp
         src/linux_storage.cpp
+        src/safe_user_export.cpp
         src/linux_desktop_integration.cpp
+        src/update_signature.cpp
         shared/src/storage.cpp
         shared/src/bookmarks.cpp
         shared/src/history_model.cpp
@@ -536,9 +570,30 @@ if(WEBCOM_BUILD_APP)
     target_include_directories(WebCom PRIVATE "${CMAKE_CURRENT_SOURCE_DIR}/src" "${CMAKE_CURRENT_SOURCE_DIR}/shared/src")
     target_compile_definitions(WebCom PRIVATE WEBCOM_LINUX=1 QT_NO_KEYWORDS)
     target_compile_options(WebCom PRIVATE -Wall -Wextra -Wpedantic -Wconversion -Wshadow)
-    target_link_libraries(WebCom PRIVATE Qt6::Core Qt6::Gui Qt6::Widgets Qt6::Network Qt6::WebEngineCore Qt6::WebEngineWidgets Qt6::PrintSupport)
+    target_link_libraries(WebCom PRIVATE Qt6::Core Qt6::Gui Qt6::Widgets Qt6::Network Qt6::WebEngineCore Qt6::WebEngineWidgets Qt6::PrintSupport OpenSSL::Crypto)
+    target_compile_definitions(WebCom PRIVATE WEBCOM_LINUX_UPDATE_PUBKEY_HEX="${WEBCOM_LINUX_UPDATE_PUBKEY_HEX}")
     if(WEBCOM_LINUX_STABLE_MANIFEST_URL)
         target_compile_definitions(WebCom PRIVATE WEBCOM_LINUX_STABLE_MANIFEST_URL="${WEBCOM_LINUX_STABLE_MANIFEST_URL}")
+    endif()
+    # Qt-native storage acceptance: checks atomic history replacement using
+    # the same Qt/QSaveFile code that the browser calls. Not a portable mock.
+    if(BUILD_TESTING)
+        add_executable(webcom_linux_history_storage_tests
+            tests/linux_storage_tests.cpp src/linux_storage.cpp)
+        target_compile_features(webcom_linux_history_storage_tests PRIVATE cxx_std_20)
+        target_include_directories(webcom_linux_history_storage_tests PRIVATE
+            "${CMAKE_CURRENT_SOURCE_DIR}/src" "${CMAKE_CURRENT_SOURCE_DIR}/shared/src")
+        target_link_libraries(webcom_linux_history_storage_tests PRIVATE Qt6::Core webcom_core)
+        target_compile_options(webcom_linux_history_storage_tests PRIVATE -Wall -Wextra -Wpedantic)
+        add_test(NAME webcom_linux_history_storage_tests COMMAND webcom_linux_history_storage_tests)
+        # Tests the exact QSaveFile export helper used by PDF and PNG saves.
+        add_executable(webcom_linux_user_export_tests
+            tests/safe_user_export_tests.cpp src/safe_user_export.cpp)
+        target_compile_features(webcom_linux_user_export_tests PRIVATE cxx_std_20)
+        target_include_directories(webcom_linux_user_export_tests PRIVATE "${CMAKE_CURRENT_SOURCE_DIR}/src")
+        target_link_libraries(webcom_linux_user_export_tests PRIVATE Qt6::Core)
+        target_compile_options(webcom_linux_user_export_tests PRIVATE -Wall -Wextra -Wpedantic)
+        add_test(NAME webcom_linux_user_export_tests COMMAND webcom_linux_user_export_tests)
     endif()
     install(TARGETS WebCom RUNTIME DESTINATION bin)
     install(DIRECTORY extensions/webcom-ad-blocker DESTINATION share/webcom/extensions)

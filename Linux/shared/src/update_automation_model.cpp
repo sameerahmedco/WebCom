@@ -1,4 +1,5 @@
 #include "update_automation_model.h"
+#include "atomic_file_write.h"
 
 #include <fstream>
 #include <limits>
@@ -8,11 +9,6 @@
 namespace webcom {
 namespace {
 constexpr std::string_view kHeader = "WEBCOM_UPDATE_AUTOMATION\t1";
-
-bool Fail(std::string* error, std::string value) {
-    if (error) *error = std::move(value);
-    return false;
-}
 
 bool ParseUnsigned(std::string_view value, std::uint64_t& output) {
     if (value.empty() || value.size() > 20) return false;
@@ -77,28 +73,10 @@ UpdateAutomationState LoadUpdateAutomationState(const std::filesystem::path& roo
 bool SaveUpdateAutomationState(const std::filesystem::path& root,
                                const UpdateAutomationState& state,
                                std::string* error) {
-    std::error_code ec;
-    std::filesystem::create_directories(root, ec);
-    if (ec) return Fail(error, "Could not create WebCom data directory for update automation state.");
-    const auto path = root / "update-automation.v1";
-    auto temp = path; temp += ".tmp";
-    {
-        std::ofstream output(temp, std::ios::binary | std::ios::trunc);
-        if (!output) return Fail(error, "Could not write update automation state.");
-        output << kHeader << "\nlast_background_check\t"
-               << state.last_background_check_unix_seconds << "\n";
-        if (!output) return Fail(error, "Could not finish update automation state.");
-    }
-    std::filesystem::rename(temp, path, ec);
-    if (ec) {
-        std::filesystem::remove(path, ec); ec.clear();
-        std::filesystem::rename(temp, path, ec);
-    }
-    if (ec) {
-        std::filesystem::remove(temp, ec);
-        return Fail(error, "Could not replace update automation state.");
-    }
-    return true;
+    const auto content = std::string(kHeader) + "\nlast_background_check\t" +
+                         std::to_string(state.last_background_check_unix_seconds) + "\n";
+    return AtomicWritePrivateTextFile(root / "update-automation.v1", content, error,
+                                      "background update schedule");
 }
 
 } // namespace webcom

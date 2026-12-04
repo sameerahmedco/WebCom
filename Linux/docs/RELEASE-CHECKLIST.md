@@ -7,11 +7,16 @@ This checklist is required before publishing a Linux WebCom v3 binary. Portable 
 - [ ] Build the exact repository snapshot with Qt 6.11.x/6.12.x WebEngine on x86_64 Linux.
 - [ ] Confirm the application reports **WebCom v3 / 3.0.0**.
 - [ ] Require `Linux/scripts/test-host-source.py` to pass before the native Qt compile.
-- [ ] Require all **48/48** Linux portable/parity/runner-selftest CTest targets to pass on the candidate build.
+- [ ] Require **all current** Linux portable/parity/security-policy/native-runner-selftest CTest targets to pass on the candidate build (the count changes as tests are added).
 - [ ] Require the root shared-model and host-feature parity gates to pass.
+- [ ] Run `python3 verify-source-hashes.py` and independently verify the published ZIP SHA-256; the source index is unsigned.
 - [ ] On the exact Qt candidate, require `scripts/test-native-acceptance.py --platform xcb` to pass in X11/Xvfb and preserve its JSON evidence.
 - [ ] Run the same native smoke with `--platform wayland` on a real Wayland compositor, then complete the interactive Wayland matrix below.
 - [ ] Confirm private windows do not create disk-backed Qt caches/cookies/permissions or load normal saved profile data.
+- [ ] On a hostile test webpage, verify clicking `webcom:action?do=history-clear`, scripted `location.href`, iframe navigation and popup navigation cannot invoke internal WebCom actions.
+- [ ] Confirm legitimate links in native New Tab/History/Bookmarks/Welcome pages still navigate and act after the new trust boundary.
+- [ ] Open tabs, split view and DevTools; switch between multiple normal profiles and close WebCom, verifying no stale WebEngine-profile crash, leaked process or reused renderer.
+- [ ] Verify private bookmarks/search-provider changes/history clear never mutate the normal profile files.
 - [ ] Record process-tree memory with the native acceptance runner and enforce an agreed 300 MiB metric only after reproducing measurements on target hardware.
 - [ ] Record the package SHA-256 and byte count before generating the Linux Stable manifest.
 
@@ -72,12 +77,51 @@ This checklist is required before publishing a Linux WebCom v3 binary. Portable 
 ## Packaging
 
 - [ ] Run `scripts/package-tarball.sh` and verify its `linux-tarball-audit.json` on the exact native binary. The tarball is unsigned QA-only.
+- [ ] Run `scripts/test-release-candidate.py` on the **exact resulting tarball**, with `--expected-binary`, matching `--audit-report`, and `--memory-budget-mib 300`. Confirm one tab, real Qt WebEngine DOM/JavaScript, private-storage isolation, correct packaged executable SHA-256 and a matching JSON QA report. Do not publish if any check fails. QA is never stable-release approval.
+- [ ] Inspect exact package payload and `files_sha256`, then build again and compare SHA-256 to rule out stale staging or unreproducible metadata.
 - [ ] AppImage/tar candidate starts on a clean supported distribution with required runtime expectations documented.
 - [ ] Bundled WebCom ad blocker files are present and loadable.
 - [ ] No source build trees, developer credentials, private keys, local absolute paths or test data are included.
-- [ ] Generate `stable-linux.v1.txt` only after the final package is frozen.
-- [ ] Publish the package before the Stable manifest so installed browsers never see a package URL that is not yet reachable.
+- [ ] Compile the **production** native binary with the publisher's verified `WEBCOM_LINUX_UPDATE_PUBKEY_HEX` (an empty key disables the Stable updater).
+- [ ] Keep the Ed25519 private signing key outside the repository/build package and test key custody/backup.
+- [ ] Generate a matching signed `stable-linux.v1.txt` + `.sig` pair only after the final AppImage is frozen; refuse QA tarballs and an unsigned Stable feed.
+- [ ] Test a valid signature, an invalid signature, a missing signature and a mismatched pinned key against the exact native browser.
+- [ ] Verify that a large update download streams with bounded memory, aborts on over-size/mismatched hashes, and leaves no partial committed AppImage.
+- [ ] Ensure OpenSSL libcrypto is present and has been packaged/deployed according to tested Linux distro requirements.
+- [ ] Publish accepted package, then its matching detached `.sig`, **then** the exact Stable manifest last; verify the full live signature chain.
 - [ ] Re-download the public package and verify SHA-256 + byte count against the published Linux Stable manifest.
+
+## Latest-66 production AppImage acceptance
+
+- [ ] Build a real Qt WebEngine CMake **Release** executable with the verified
+      publisher Ed25519 public key and HTTPS Stable manifest URL configured.
+- [ ] Run `scripts/package-appimage.sh --release-candidate`, never publish the
+      `-QA.AppImage` output of `--qa`.
+- [ ] Verify the independently extracted AppImage audit has the exact binary
+      hash, official desktop/icon/blocker assets, QtWebEngineProcess, resource
+      PAK, and bundled xcb/Wayland Qt platform plugins.
+- [ ] Run the **exact AppImage**, not just build/webcom, on tested X11 and real
+      Wayland desktop environments; check one-tab 300 MiB smoke plus realistic
+      browsing, profile switching, downloads, extension and privacy operations.
+- [ ] Require manual acceptance/release-owner sign-off before offline signing;
+      the extracted AppImage audit does **not** confer public approval.
+- [ ] Provide matching `WEBCOM_LINUX_APPIMAGE_AUDIT_REPORT` to the Stable
+      signing script and confirm the package SHA-256 matches immediately prior
+      to publication.
+
+## Latest-68 mandatory exact-AppImage runtime evidence
+
+- [ ] Execute `scripts/test-appimage-runtime.py` against the final non-QA AppImage
+      under real X11 (`xcb`), including its production CMake cache and reviewed audit.
+- [ ] Execute the same final AppImage under a real Wayland compositor (`wayland`).
+- [ ] Require the two JSON reports to bind the **same AppImage SHA-256, executable
+      SHA-256, publisher public-key identity**; single normal-profile DOM/JavaScript
+      smoke and a measured 300 MiB maximum on each display server.
+- [ ] Set `WEBCOM_LINUX_X11_RUNTIME_REPORT` and
+      `WEBCOM_LINUX_WAYLAND_RUNTIME_REPORT` before Stable manifest signing;
+      missing or stale evidence must block Stable. No QA tarball may substitute.
+- [ ] Review additional representative browsing, privacy, security and desktop
+      features manually: these reports alone do not approve public distribution.
 
 ## Release decision
 

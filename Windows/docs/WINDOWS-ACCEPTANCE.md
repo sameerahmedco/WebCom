@@ -20,11 +20,11 @@ The default run:
 6. verifies required WebView2 loader and bundled Ad Blocker MV3 assets,
 7. replays the packaged native Windows UI harness,
 8. starts the **real packaged WebCom.exe** against a temporary QA-only profile,
-9. opens a local HTML page and requires both a WebCom window and descendant `msedgewebview2.exe` process,
+9. opens a unique local HTML fixture, requires a real WebCom window and descendant `msedgewebview2.exe`, **and checks a one-time nonce proved by JavaScript executing against the fixture DOM in the packaged browser**,
 10. closes the QA browser and deletes the temporary profile,
 11. writes `windows-acceptance.json` plus the exact build log into `acceptance/`.
 
-The QA launch is intentionally inaccessible during normal browser use. It requires `WEBCOM_QA_MODE=1`, accepts only a direct `%TEMP%\WebCom-Acceptance-*` data root, and uses a separate mutex from ordinary WebCom sessions.
+The DOM/JavaScript proof is written atomically inside the isolated QA root and removed after acceptance. A window and an idle helper process alone cannot pass; `windows-acceptance.json` records `runtimeSmoke.domJavascriptVerified`. The QA launch is intentionally inaccessible during normal browser use. It requires `WEBCOM_QA_MODE=1`, accepts only a direct `%TEMP%\WebCom-Acceptance-*` data root, and uses a separate mutex from ordinary WebCom sessions.
 
 ## Add the one-tab memory gate
 

@@ -36,6 +36,26 @@ int main(){
         bad<<"WEBCOM_ONBOARDING\t1\nwelcome_seen\t2\n";
     }
     Check(!LoadOnboardingState(root).welcome_seen,"invalid onboarding flag fails closed");
+    {
+        std::ofstream legacy(root / "onboarding.v1.tmp", std::ios::binary);
+        legacy << "sentinel";
+    }
+    Check(SaveOnboardingState(root,{true},&error),
+          "onboarding save avoids legacy predictable temp path");
+    {
+        std::ifstream legacy(root / "onboarding.v1.tmp", std::ios::binary);
+        std::string value;
+        Check(static_cast<bool>(std::getline(legacy,value)) && value == "sentinel",
+              "legacy onboarding temp is untouched");
+    }
+    {
+        const auto blocked=root / "blocked";
+        std::filesystem::create_directories(blocked / "onboarding.v1",ec);
+        Check(!SaveOnboardingState(blocked,{true},&error),
+              "onboarding save rejects directory as target");
+        Check(std::filesystem::is_directory(blocked / "onboarding.v1"),
+              "failed onboarding save preserves target directory");
+    }
     std::filesystem::remove_all(root,ec);
     std::cout<<checks<<" checks, "<<failures<<" failures\n";
     return failures?1:0;

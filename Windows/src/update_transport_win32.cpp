@@ -11,6 +11,7 @@
 
 #include <algorithm>
 #include <array>
+#include <atomic>
 #include <cctype>
 #include <fstream>
 #include <limits>
@@ -312,24 +313,43 @@ bool DownloadHttpsToFile(std::string_view url, const std::filesystem::path& path
                          std::uint64_t expected_size, std::string* error) {
     InternetHandle session, connection, request;
     if (!OpenGetRequest(url, session, connection, request, error)) return false;
-    std::ofstream output(path, std::ios::binary | std::ios::trunc);
-    if (!output) return Fail(error, "The update staging file could not be created.");
+    // CREATE_NEW is essential: a guessed or stale path must never be opened
+    // with truncation, nor may an attacker-controlled link be followed.
+    const HANDLE output = CreateFileW(path.c_str(), GENERIC_WRITE, 0, nullptr,
+                                      CREATE_NEW, FILE_ATTRIBUTE_NORMAL, nullptr);
+    if (output == INVALID_HANDLE_VALUE) return Fail(error, "A private update staging file could not be created.");
+    bool ok = true;
     std::uint64_t total = 0;
     std::array<std::uint8_t, 64 * 1024> buffer{};
-    for (;;) {
-        DWORD read = 0;
-        if (!WinHttpReadData(request.value, buffer.data(), static_cast<DWORD>(buffer.size()), &read)) {
-            output.close(); return Fail(error, "The update package download was interrupted.");
+    while (ok) {
+        DWORD received = 0;
+        if (!WinHttpReadData(request.value, buffer.data(), static_cast<DWORD>(buffer.size()), &received)) {
+            Fail(error, "The update package download was interrupted."); ok = false; break;
         }
-        if (!read) break;
-        total += read;
-        if (total > expected_size) { output.close(); return Fail(error, "The update package exceeded the manifest size."); }
-        output.write(reinterpret_cast<const char*>(buffer.data()), read);
-        if (!output) { output.close(); return Fail(error, "The update staging file could not be written."); }
+        if (!received) break;
+        if (total > expected_size || received > expected_size - total) {
+            Fail(error, "The update package exceeded the manifest size."); ok = false; break;
+        }
+        total += received;
+        DWORD offset = 0;
+        while (offset < received) {
+            DWORD written = 0;
+            if (!WriteFile(output, buffer.data() + offset, received - offset, &written, nullptr) || !written) {
+                Fail(error, "The update staging file could not be written."); ok = false; break;
+            }
+            offset += written;
+        }
     }
-    output.close();
-    if (total != expected_size) return Fail(error, "The downloaded update package size does not match the manifest.");
-    return true;
+    if (ok && total != expected_size) {
+        Fail(error, "The downloaded update package size does not match the manifest."); ok = false;
+    }
+    if (ok && !FlushFileBuffers(output)) {
+        Fail(error, "The staged update could not be flushed to disk."); ok = false;
+    }
+    if (!CloseHandle(output)) {
+        Fail(error, "The staged update file could not be closed."); ok = false;
+    }
+    return ok;
 }
 
 } // namespace
@@ -390,21 +410,31 @@ bool DownloadAndVerifyUpdatePackage(const UpdateManifest& manifest,
                                     const std::filesystem::path& destination,
                                     std::string* error) {
     if (!IsInstallEligibleUpdateManifest(manifest)) return Fail(error, "The release manifest is not install eligible.");
+    if (destination.empty() || destination.filename().empty()) return Fail(error, "The staging destination is invalid.");
     std::error_code ec;
     std::filesystem::create_directories(destination.parent_path(), ec);
     if (ec) return Fail(error, "The update staging directory could not be created.");
+
+    // Each download owns a unique private partial file. A failed attempt must
+    // not delete another process's .part or the last verified staged installer.
+    static std::atomic<unsigned long long> sequence{0};
     std::filesystem::path partial = destination;
-    partial += L".part";
-    std::filesystem::remove(partial, ec); ec.clear();
+    partial += L".part-" + std::to_wstring(GetCurrentProcessId()) + L"-" +
+               std::to_wstring(GetTickCount64()) + L"-" +
+               std::to_wstring(sequence.fetch_add(1, std::memory_order_relaxed));
     if (!DownloadHttpsToFile(manifest.url, partial, manifest.size_bytes, error)) {
         std::filesystem::remove(partial, ec); return false;
     }
     if (!VerifyStagedUpdatePackage(partial, manifest, pinned_publisher_sha256, error)) {
         std::filesystem::remove(partial, ec); return false;
     }
-    std::filesystem::remove(destination, ec); ec.clear();
-    std::filesystem::rename(partial, destination, ec);
-    if (ec) { std::filesystem::remove(partial, ec); return Fail(error, "The verified update package could not be committed to staging."); }
+    // Atomic same-directory rename: only a fully verified package may replace
+    // the previous staged installer. MOVEFILE_COPY_ALLOWED is not permitted.
+    if (!MoveFileExW(partial.c_str(), destination.c_str(),
+                     MOVEFILE_REPLACE_EXISTING | MOVEFILE_WRITE_THROUGH)) {
+        std::filesystem::remove(partial, ec);
+        return Fail(error, "The verified update package could not be committed to staging.");
+    }
     return true;
 }
 

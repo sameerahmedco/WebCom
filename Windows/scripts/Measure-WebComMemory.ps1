@@ -14,6 +14,7 @@ param(
     [ValidateRange(0, 1048576)]
     [double]$PrivateCommitBudgetMiB = 0,
     [switch]$FailOnBudgetExceeded,
+    [switch]$RequireWebViewProcess,
     [ValidateSet('unspecified','one-tab','multi-tab','sleeping-tabs','split-view','multi-profile','custom')]
     [string]$Scenario = 'unspecified',
     [string]$CsvPath,
@@ -167,6 +168,12 @@ while ($Watch -or $completedSamples -lt $Samples) {
         continue
     }
     $warmupApplied = $true
+    if ($RequireWebViewProcess -and (
+            $summary.WebViewProcessCount -lt 1 -or
+            $summary.ProcessCount -lt 2 -or
+            $summary.WorkingSetMiB -le 0)) {
+        throw 'Native WebView2 renderer disappeared or reported zero memory during required acceptance sampling.'
+    }
 
     ++$completedSamples
     $summaries.Add($summary)
@@ -228,6 +235,7 @@ if (-not $Watch -and $summaries.Count -gt 0) {
             sampleCount = $summaries.Count
             budgets = [ordered]@{ workingSetMiB = $WorkingSetBudgetMiB; privateCommitMiB = $PrivateCommitBudgetMiB }
             budgetExceeded = $budgetExceeded
+            requireWebViewProcess = [bool]$RequireWebViewProcess
             workingSetMiB = [ordered]@{ average = [Math]::Round($workingAverage,2); median = [Math]::Round($workingMedian,2); p95 = [Math]::Round($workingP95,2); peak = [Math]::Round($workingPeak,2) }
             privateCommitMiB = [ordered]@{ average = [Math]::Round($privateAverage,2); median = [Math]::Round($privateMedian,2); p95 = [Math]::Round($privateP95,2); peak = [Math]::Round($privatePeak,2) }
             samples = @($summaries | ForEach-Object { $_ | Select-Object * -ExcludeProperty Records })

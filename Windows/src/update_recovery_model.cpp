@@ -1,5 +1,6 @@
 #include "update_recovery_model.h"
 #include "update_model.h"
+#include "atomic_file_write.h"
 
 #include <algorithm>
 #include <cctype>
@@ -78,15 +79,14 @@ bool PreserveRecoveryPackage(const std::filesystem::path& root,const RecoveryPac
     if(std::filesystem::file_size(verified_installer,ec)!=metadata.size_bytes||ec)return Fail(error,"Recovery installer size does not match metadata.");
     const auto recovery=RecoveryRoot(root);const auto directory=RecoveryPackageDirectory(root,metadata.version);const auto destination=RecoveryPackagePath(root,metadata.version);
     if(directory.empty()||destination.empty())return Fail(error,"Recovery package path is invalid.");
-    const auto temp=recovery/"recovery.v1.tmp";
     std::filesystem::create_directories(directory,ec);if(ec)return Fail(error,"Recovery directory could not be created.");
     std::filesystem::copy_file(verified_installer,destination,std::filesystem::copy_options::overwrite_existing,ec);if(ec)return Fail(error,"Verified installer could not be preserved for rollback.");
-    {
-        std::ofstream output(temp,std::ios::binary|std::ios::trunc);if(!output)return Fail(error,"Recovery metadata could not be written.");
-        output<<kHeader<<"\nversion\t"<<metadata.version<<"\nsha256\t"<<Lower(metadata.sha256)<<"\nsize\t"<<metadata.size_bytes<<"\npublisher_sha256\t"<<Lower(metadata.publisher_sha256)<<"\n";
-        if(!output)return Fail(error,"Recovery metadata could not be completed.");
-    }
-    const auto metadata_path=MetadataPath(root);std::filesystem::rename(temp,metadata_path,ec);if(ec){std::filesystem::remove(metadata_path,ec);ec.clear();std::filesystem::rename(temp,metadata_path,ec);}if(ec)return Fail(error,"Recovery metadata could not be committed.");
+    const auto content = std::string(kHeader) + "\nversion\t" + metadata.version +
+        "\nsha256\t" + Lower(metadata.sha256) +
+        "\nsize\t" + std::to_string(metadata.size_bytes) +
+        "\npublisher_sha256\t" + Lower(metadata.publisher_sha256) + "\n";
+    if (!AtomicWritePrivateTextFile(MetadataPath(root), content, error,
+                                    "rollback recovery metadata")) return false;
     for(const auto& entry:std::filesystem::directory_iterator(recovery,ec)){if(ec)break;if(!entry.is_directory())continue;if(entry.path()!=directory)std::filesystem::remove_all(entry.path(),ec);ec.clear();}
     return true;
 }

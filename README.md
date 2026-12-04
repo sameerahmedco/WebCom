@@ -1,93 +1,146 @@
-# WebCom v3 — Windows + Linux
+<p align="center">
+  <img src="Windows/resources/webcom-icon.png" alt="WebCom browser icon" width="112" />
+</p>
 
-This is the dual-platform WebCom v3 repository.
+<h1 align="center">WebCom</h1>
 
-```text
-WebCom-v3/
-├── Windows/   # Win32 + Microsoft WebView2
-└── Linux/     # C++20 + Qt 6.11+ WebEngine
-```
+<p align="center"><strong>Make room for better browsing.</strong></p>
+<p align="center">
+  A desktop web browser designed around a clean interface, useful everyday tools,
+  flexible workspaces, and control over your browsing experience.
+</p>
+<p align="center">
+  <strong>Windows</strong> &nbsp; | &nbsp; <strong>Linux</strong>
+</p>
+<p align="center">
+  <a href="#explore-webcom">Explore features</a> &nbsp;&middot;&nbsp;
+  <a href="#get-started">Get started</a> &nbsp;&middot;&nbsp;
+  <a href="#platforms">Platforms</a> &nbsp;&middot;&nbsp;
+  <a href="#for-developers">For developers</a>
+</p>
 
-Both folders use product version **WebCom v3 / 3.0.0**. Latest-62 is cumulative over the verified Latest-61 feature-parity source. Linux now has an opt-in real Qt WebEngine DOM/JavaScript acceptance mode, stronger private-profile isolation, bounded single-instance IPC, and audited unsigned QA packaging. All existing Windows source and the 141 shared portable model/test files are preserved.
+---
 
-## Build
+## A browser that works the way you do
 
-Windows:
+Keep projects organized, move between profiles, recover tabs, and browse with fewer distractions. WebCom brings the familiar essentials of a modern browser into a compact desktop experience, with built-in tools for privacy, reading, and productivity.
+
+> **Availability:** WebCom is currently supplied as source code for development and testing. Verified public installers are **not available yet**. See [release readiness](#release-readiness) before distributing builds.
+
+## Explore WebCom
+
+<table>
+  <tr>
+    <td width="50%" valign="top">
+      <h3>Tabs, your way</h3>
+      <p>Keep what matters close with tab search, pinned tabs, vertical tabs, split view, and quick reopen. Put idle tabs to sleep when you need to save resources.</p>
+    </td>
+    <td width="50%" valign="top">
+      <h3>Space for every project</h3>
+      <p>Organize browsing with workspaces, saved sessions, recently closed tabs, and a New Tab dashboard with shortcuts and recent sites.</p>
+    </td>
+  </tr>
+  <tr>
+    <td valign="top">
+      <h3>Profiles and private browsing</h3>
+      <p>Switch between separate browser profiles, open private browsing sessions, and export or restore selected profile settings.</p>
+    </td>
+    <td valign="top">
+      <h3>Privacy you can see</h3>
+      <p>Review site permissions, manage browsing data, and pause or resume the bundled ad blocker for individual sites.</p>
+    </td>
+  </tr>
+  <tr>
+    <td valign="top">
+      <h3>Read, capture, and save</h3>
+      <p>Use Reader Mode, take screenshots, print pages, save PDFs, zoom, find in page, and manage downloads without leaving your browser.</p>
+    </td>
+    <td valign="top">
+      <h3>Made for desktop</h3>
+      <p>Native-style controls, keyboard shortcuts, theme options, accessibility support, performance controls, and diagnostics for troubleshooting.</p>
+    </td>
+  </tr>
+</table>
+
+## Everything inside the browser
+
+| Area | Browser features |
+| --- | --- |
+| **Browsing** | Address and search bar, back/forward, refresh, New Tab page, search provider choice, find in page, zoom, and Developer Tools |
+| **Tabs** | Search, pin, duplicate, mute, reopen closed, close duplicates, vertical/horizontal layouts, split view, and tab sleeping |
+| **Organization** | Workspaces, saved sessions, recently closed tabs, tab groups, and startup options |
+| **Bookmarks and history** | Bookmark manager and folders, HTML bookmark import/export, searchable browsing history, and site-based cleanup |
+| **Profiles** | Multiple profiles, private browsing, profile setup, and selective backup/restore |
+| **Downloads** | Download list, progress controls, cancellation, and supported retry/reopen actions |
+| **Passwords and autofill** | Browser-engine-managed saved passwords and autofill controls; local profile boundaries apply |
+| **Extensions** | Manage supported unpacked Chromium extensions, subject to engine compatibility |
+| **Site security** | HTTPS/certificate information, site permissions, and connection details where exposed by the host engine |
+| **Privacy** | Site permissions, browsing-data cleanup, cookie/site-data controls, and site information |
+| **Ad blocking** | Bundled blocker, per-site pause controls, and a best-effort YouTube ad-skip helper |
+| **Reading and capture** | Reader Mode, printing, PDF export, screenshots, and capture tools |
+| **Personalization** | Themes, profile colors, New Tab shortcuts, and workspace controls |
+| **Reliability** | Crash/session recovery, diagnostics, update verification, and safe local export paths |
+| **Accessibility** | Keyboard navigation and native accessibility support; individual integrations depend on the platform |
+
+WebCom is not a Chromium fork. Browser engines and some capabilities differ between the Windows and Linux hosts; see [platform details](#platforms). The bundled ad blocker does not guarantee that every advertisement, including every YouTube ad, is removed.
+
+## Platforms
+
+| | Windows | Linux |
+| --- | --- | --- |
+| **Desktop host** | Native Win32 / C++ | Qt / C++ |
+| **Web engine** | Microsoft Edge WebView2 | Qt WebEngine (Chromium-based) |
+| **App experience** | Native Windows browser controls | Qt desktop browser controls |
+| **Build guide** | [Windows instructions](Windows/HOW_TO_BUILD.md) | [Linux instructions](BUILD.md) |
+
+Chrome Sync and direct Chrome Web Store installation are **not** built-in. Unpacked Chromium extensions are supported only to the extent permitted by the host web engine. Password and autofill data remain under the corresponding browser engine's controls; profile backup does not export those secrets.
+
+## Get started
+
+The repository includes independent **Windows/** and **Linux/** applications with shared feature/state models.
+
+**Windows** - Windows 10/11, MSVC C++ toolchain, Windows SDK, and WebView2:
 
 ```bat
 cd Windows
 build.cmd
+run.cmd
 ```
 
-Linux:
+**Linux** - CMake, a C++20 compiler, OpenSSL development libraries, and Qt WebEngine with the supported SDK:
 
 ```bash
 cd Linux
 ./build.sh
+./run.sh
 ```
 
-## Latest-62 native acceptance
+For setup details and native runtime requirements, use the [Windows build guide](Windows/HOW_TO_BUILD.md) or [Linux build guide](BUILD.md). Builds generated from this source should be treated as test builds until their native acceptance checks pass.
 
-The Linux CI build now runs a real X11/Xvfb smoke of the native Qt WebEngine browser. The smoke uses an isolated off-the-record profile, checks actual DOM and JavaScript execution, records process-tree RSS, emits JSON evidence, and fails instead of pretending a successful process start proves rendering.
+## For developers
 
-```bash
-# Run after compiling the native Qt 6.11+ target, with an available X11 server:
-xvfb-run -a python3 Linux/scripts/test-native-acceptance.py \
-  --binary Linux/build/webcom --platform xcb --report Linux/native-acceptance-x11.json
+| Resource | Purpose |
+| --- | --- |
+| [Architecture and host parity](DUAL-PLATFORM.md) | How the two desktop hosts share features and state |
+| [Feature contracts](host-feature-contract.json) | Source-level cross-platform capability checks |
+| [Windows browser features](Windows/docs/FEATURES.md) | Detailed Windows implementation notes |
+| [Linux feature parity](Linux/docs/FEATURE-PARITY.md) | Linux implementation and engine differences |
+| [Native QA](NATIVE-QA.md) | Running Windows, X11, and Wayland acceptance |
+| [Security](Windows/SECURITY.md) | Vulnerability reporting and safe testing |
+| [Contributing](Windows/CONTRIBUTING.md) | Developer guidance |
+| [Development history](RELEASE-NOTES.md) | Engineering changes and internal release history |
 
-# Run in an existing Wayland session using its compositor:
-python3 Linux/scripts/test-native-acceptance.py \
-  --binary Linux/build/webcom --platform wayland --report Linux/native-acceptance-wayland.json
-```
-
-The acceptance runner never disables the Chromium sandbox. Private windows cannot read normal saved browser state or opt into persistent profile storage. Native binaries and public installers still need physical Windows/Linux desktop acceptance, privacy tests and final signing before release.
-
-## Latest-58 productivity parity
-
-Linux now includes browser-quality tab search, reopen-closed-tab recovery, a full tab context menu (duplicate/pin/keep-awake/mute/workspace/bulk-close), Ctrl+L, find-in-page, zoom and PDF export. Windows now has matching Close other tabs / Close tabs to the right actions with pinned/downloading-tab protection.
-
-Root tooling:
+For quick repository source checks:
 
 ```bash
-python3 check-host-parity.py
-python3 sync-shared.py        # check only
-python3 sync-shared.py --write
+python3 verify-source-hashes.py
 python3 validate-repo.py --quick
-python3 validate-repo.py
 ```
 
-`host-feature-contract.json` currently enforces 25 major product-feature contracts across both native hosts.
+Source hashes confirm that files match the supplied index; they are not a publisher signature.
 
-## Latest-59 launch & recovery parity
+## Release readiness
 
-Linux now handles `%U` HTTP/HTTPS desktop launches, forwards later normal launches to the existing process through a user-scoped local IPC channel, protects profile data with `QLockFile`, and refuses a second normal writer when forwarding is unavailable. First-run Welcome, crash evidence, Recovery/Diagnostics and recovery-report export now use the same portable onboarding/runtime/reliability models as Windows. Default-browser changes are explicit user actions; installation never silently changes desktop associations.
+The project currently requires native Windows/MSVC/WebView2 and Linux/Qt WebEngine browser-launch results, X11/Wayland testing, realistic memory measurements, signed distribution artifacts, and clean-install/upgrade checks before installers can be advertised as production-ready. No public application license has yet been approved; do not assume this source can be redistributed as an open-source release.
 
-`Linux/scripts/test-host-source.py` is registered in CTest and protects these host-level invariants even on systems that do not have the Qt WebEngine SDK. `host-feature-contract.json` now enforces 25 major cross-platform host contracts.
-
-## Latest-60 bookmarks & data portability
-
-Linux gained a full native bookmark manager with search, edit, move/delete, nested folders, Netscape HTML import/export and first-run import guidance. Windows and Linux use the same `MergeImportedBookmarks` model helper, so duplicate handling, nested-folder preservation and the 100-bookmark profile limit cannot drift by platform.
-
-## Latest-61 history & recovery manager
-
-Linux now exposes a native History manager with shared-model search, per-entry delete/open, delete matching search results, whole-host cleanup and five time-range cleanup choices. Recently Closed has its own tab with reopen, remove-entry and clear-all controls. These actions use the same portable `HistoryMatches`, `DeleteHistoryMatches`, `DeleteHistoryRange`, `HistoryHost` and `DeleteHistoryHost` logic as Windows.
-
-## Parity
-
-Run:
-
-```bash
-cd Linux
-python3 scripts/check-parity.py
-```
-
-The parity gate compares every copied portable model/test against the Windows source and fails on drift. See `Linux/docs/FEATURE-PARITY.md` for the engine-boundary matrix.
-
-## Product direction
-
-Windows uses the Win32/WebView2 host. Linux uses a native C++20 Qt WebEngine application. Qt 6.11 provides a Chromium 140 engine, persistent profiles, downloads/cookies/permissions/request interception, and per-profile Manifest V3 extension management.
-
-
-## Validation status
-
-Portable Windows/Linux model tests and parity are validated in this source snapshot. The native Linux Qt WebEngine host requires the repository's Qt 6.11.3 CI/native Linux acceptance before a Linux binary is published; see `Linux/docs/VALIDATION.md`.
+See the [public-launch checklist](PUBLIC-LAUNCH.md). Actual product screenshots will be added when verified native builds are available; this page intentionally does not use mockups as screenshots.

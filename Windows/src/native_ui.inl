@@ -1001,7 +1001,7 @@ void BrowserApp::Impl::PaintInternalPage(HDC dc, const RECT& content, Tab& tab) 
         add_action(start,WelcomeStartBrowsing,L"Start browsing");
         y=start.bottom+D(24);
     } else if (page == InternalPage::About) {
-        draw_header(L"About WebCom", L"WebCom v3 public beta • native Windows browser chrome with Microsoft Edge WebView2 rendering.");
+        draw_header(L"About WebCom", L"A desktop browser with native Windows controls and Microsoft Edge WebView2 rendering.");
         const auto diagnostics=DiagnosticsSnapshotNow();
         const std::wstring default_state=IsDefaultBrowserNow()?L"WebCom currently handles HTTP/HTTPS links":L"Windows Default Apps controls the current HTTP/HTTPS handler";
         const std::wstring runtime=diagnostics.runtime_version.empty()?L"Unavailable":diagnostics.runtime_version;
@@ -1023,7 +1023,7 @@ void BrowserApp::Impl::PaintInternalPage(HDC dc, const RECT& content, Tab& tab) 
         y+=D(4);
         struct AboutAction{const wchar_t* label;UINT command;};
         const std::array<AboutAction,5> actions{{
-            {L"Check for updates",CheckUpdates},
+            {L"Check for updates",CheckForUpdates},
             {L"Windows Default Apps",OpenDefaultApps},
             {L"Performance snapshot",MemoryReport},
             {L"Support diagnostics",DiagnosticsPage},
@@ -2444,7 +2444,7 @@ void BrowserApp::Impl::ShowQuickCommands() {
     add(RetryFailedDownloads,L"Retry failed downloads",L"Resume current failures or reopen up to five validated source pages");
     add(BookmarkManager,L"Open Bookmark manager",L"Ctrl+Shift+O");
     add(ProfileManager,L"Manage profiles",L"Profiles");
-    add(PerformanceMenu,L"Performance controls",SleepTimeoutSettingsDetail(sleep_timeout_));
+    add(PerformanceMenu,L"Performance controls",SleepTimeoutSettingsDetail(sleep_timeout_).c_str());
     add(ExtensionsPage,L"Extensions",L"Load/manage unpacked Chromium extensions");
     add(SettingsMenu,L"Open Settings",L"Settings");
     add(WelcomePage,L"Getting started",L"Default browser, privacy and shortcuts");
@@ -2923,7 +2923,7 @@ void BrowserApp::Impl::OpenTabsMenu() {
     {
         menu_open_=true;
         struct Reset {bool& value;~Reset(){value=false;}} reset{menu_open_};
-        selected=ShowTabSearch(owner,{r.left,r.bottom+D(6)},items,dpi_,&palette_,ReducedMotionActive());
+        selected=ShowTabSearch(owner,{r.left,r.bottom+D(6)},items,dpi_,&palette_);
     }
     if(closing_ || !IsWindow(owner) || !selected)return;
     for(std::size_t i=0;i<tabs_.size();++i)if(tabs_[i]->id==selected){Select(i);break;}

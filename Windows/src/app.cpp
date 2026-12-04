@@ -37,6 +37,8 @@
 #include "update_recovery_model.h"
 #include "runtime_log.h"
 #include "update_transport_win32.h"
+#include "atomic_file_write.h"
+#include "user_export_file.h"
 #include "extension_model.h"
 #include "extension_view_model.h"
 #include "extension_sources.h"
@@ -1302,7 +1304,7 @@ private:
     bool ScrollInternal(int delta);
     void PaintInternalPage(HDC dc, const RECT& content, Tab& tab);
     bool HitNativeAction(POINT point);
-    std::wstring NativeActionAccessibleName(const NativeAction& action) const;
+    std::wstring NativeActionAccessibleName(const NativeAction& action);
     void NotifyNativeActionFocus();
     RECT DisplayTabRect(std::size_t index) const;
     void MainMenu();
@@ -1367,7 +1369,7 @@ public:
         *parent = nullptr;
         if (!app_ || !app_->window_) return S_FALSE;
         IAccessible* accessible = nullptr;
-        const HRESULT hr = AccessibleObjectFromWindow(app_->window_, OBJID_WINDOW, IID_IAccessible,
+        const HRESULT hr = AccessibleObjectFromWindow(app_->window_, static_cast<DWORD>(OBJID_WINDOW), IID_IAccessible,
             reinterpret_cast<void**>(&accessible));
         if (SUCCEEDED(hr) && accessible) *parent = accessible;
         return SUCCEEDED(hr) && accessible ? S_OK : S_FALSE;
@@ -1839,7 +1841,7 @@ private:
 };
 
 
-std::wstring BrowserApp::Impl::NativeActionAccessibleName(const NativeAction& action) const {
+std::wstring BrowserApp::Impl::NativeActionAccessibleName(const NativeAction& action) {
     if (!action.name.empty()) return action.name;
     const UINT command = action.command;
     auto prefix = [](std::wstring_view verb, std::wstring_view value) {
@@ -1902,7 +1904,7 @@ std::wstring BrowserApp::Impl::NativeActionAccessibleName(const NativeAction& ac
     if (command >= PrivacyPermissionBase && command < PrivacyPermissionBase + 512) {
         const auto privacy_origins = PrivacyPermissionOrigins();
         if (command < PrivacyPermissionBase + privacy_origins.size())
-            return prefix(L"Reset permissions for", privacy_origins[command - PrivacyPermissionBase]);
+            return prefix(L"Reset permissions for", Wide(privacy_origins[command - PrivacyPermissionBase]));
     }
 
     switch (command) {
@@ -3352,6 +3354,52 @@ void BrowserApp::Impl::Attach(Tab& tab) {
                 current->certificate_error.reset();
                 current->certificate_details.reset();
                 app->RefreshSiteCookies(*current);
+
+                // Native release QA must prove that the packaged WebView2
+                // renderer evaluated JavaScript against its isolated local
+                // fixture. A visible window and running helper process alone
+                // do not prove that a page rendered. This never runs during a
+                // normal launch and cannot write outside the temporary QA root.
+                wchar_t qa_mode[2]{};
+                if (GetEnvironmentVariableW(L"WEBCOM_QA_MODE", qa_mode, 2) == 1 &&
+                    qa_mode[0] == L'1' &&
+                    app->root_.filename().wstring().starts_with(L"WebCom-Acceptance-") &&
+                    IsLocalFileUrl(current->url) &&
+                    current->url.ends_with(L"/smoke.html")) {
+                    static constexpr wchar_t qa_script[] =
+                        L"(() => {const node=document.getElementById('webcom-qa-nonce');"
+                        L"if(!node || document.title!=='WebCom acceptance' ||"
+                        L"(document.querySelector('h1')?.textContent||'')!=='WebCom acceptance' ||"
+                        L"!/^[a-f0-9]{32}$/.test(node.textContent||'') || 6*7!==42) return '';"
+                        L"return node.textContent+':42';})()";
+                    const auto expected_navigation = completed_navigation;
+                    current->web->ExecuteScript(qa_script,
+                        MakeCallback<ICoreWebView2ExecuteScriptCompletedHandler>(
+                            [get, expected_navigation](HRESULT error, LPCWSTR json) -> HRESULT {
+                                auto [owner, live] = get();
+                                if (!live || live->navigation_id != expected_navigation ||
+                                    FAILED(error) || !json) return S_OK;
+                                const auto result = DecodeJsonString(std::wstring_view(json));
+                                if (!result || result->size() != 35 ||
+                                    !std::all_of(result->begin(), result->begin() + 32,
+                                        [](wchar_t c) { return (c >= L'0' && c <= L'9') ||
+                                                               (c >= L'a' && c <= L'f'); }) ||
+                                    result->substr(32) != L":42") return S_OK;
+                                const auto staged = owner->root_ / L"native-dom-proof.json.tmp";
+                                const auto final = owner->root_ / L"native-dom-proof.json";
+                                std::ofstream proof(staged, std::ios::binary | std::ios::trunc);
+                                if (!proof) return S_OK;
+                                proof << Utf8(std::wstring_view(json));
+                                proof.flush();
+                                const bool written = static_cast<bool>(proof);
+                                proof.close();
+                                if (!written) return S_OK;
+                                std::error_code ec;
+                                std::filesystem::rename(staged, final, ec);
+                                if (ec) std::filesystem::remove(staged, ec);
+                                return S_OK;
+                            }).Get());
+                }
             }
             app->RequestFavicon(*current);
             if(successful) app->RecordHistory(*current);
@@ -3688,16 +3736,17 @@ void BrowserApp::Impl::LoadHistory() {
 }
 
 void BrowserApp::Impl::SaveHistory() const {
-    std::error_code ec; std::filesystem::create_directories(root_,ec);
-    const auto path=HistoryPathFor(root_,profile_name_);
-    const std::filesystem::path temp=path.wstring()+L".tmp";
-    std::ofstream out(temp,std::ios::binary|std::ios::trunc);
-    if(!out) return;
-    for(const auto& item:history_entries_) out<<item.visited_ms<<'\t'<<EscapeField(Utf8(item.url))<<'\t'<<EscapeField(Utf8(item.title))<<'\n';
-    out.close();
-    if(!out) { std::filesystem::remove(temp,ec); return; }
-    std::filesystem::rename(temp,path,ec);
-    if(ec) { ec.clear(); std::filesystem::remove(path,ec); ec.clear(); std::filesystem::rename(temp,path,ec); }
+    // The previous fixed .tmp + delete-before-rename fallback could erase a
+    // valid browsing history if the last rename failed. Commit the complete
+    // replacement atomically, preserving the last readable file on error.
+    std::ostringstream contents;
+    for (const auto& item : history_entries_) {
+        contents << item.visited_ms << '\t' << EscapeField(Utf8(item.url)) << '\t'
+                 << EscapeField(Utf8(item.title)) << '\n';
+    }
+    const auto bytes = contents.str();
+    std::string error;
+    (void)AtomicWritePrivateTextFile(HistoryPathFor(root_, profile_name_), bytes, &error, "browsing history");
 }
 
 void BrowserApp::Impl::RecordHistory(const Tab& tab) {
@@ -3847,9 +3896,7 @@ void BrowserApp::Impl::AddHomeShortcutUi() {
 void BrowserApp::Impl::RemoveHomeShortcutUi(std::size_t index) {
     if (index >= home_preferences_.shortcuts.size()) return;
     const auto label = Wide(home_preferences_.shortcuts[index].title);
-    if (MessageBoxW(window_, (L"Remove the New Tab shortcut ‘" + label + L"’?
-
-This does not delete a bookmark or browsing history.").c_str(),
+    if (MessageBoxW(window_, (L"Remove the New Tab shortcut ‘" + label + L"’?\n\nThis does not delete a bookmark or browsing history.").c_str(),
                     L"Remove New Tab shortcut", MB_YESNO | MB_DEFBUTTON2 | MB_ICONQUESTION) != IDYES) return;
     auto next = home_preferences_;
     if (!RemoveHomeShortcut(next, index)) return;
@@ -3948,22 +3995,18 @@ void BrowserApp::Impl::LoadDownloads() {
 
 void BrowserApp::Impl::SaveDownloads() const {
     if (!downloads_loaded_) return;
-    std::error_code ec; std::filesystem::create_directories(root_, ec);
-    const auto path = DownloadsPathFor(root_, profile_name_);
-    const std::filesystem::path temp = path.wstring() + L".tmp";
-    std::ofstream out(temp, std::ios::binary | std::ios::trunc);
-    if (!out) return;
+    std::ostringstream contents;
     const std::size_t count = std::min<std::size_t>(download_entries_.size(), 200);
     for (std::size_t i = 0; i < count; ++i) {
         const auto& item = *download_entries_[i];
-        out << item.started_ms << '\t' << static_cast<int>(item.state) << '\t'
-            << item.received << '\t' << item.total << '\t'
-            << EscapeField(Utf8(item.path)) << '\t' << EscapeField(Utf8(item.uri)) << '\n';
+        contents << item.started_ms << '\t' << static_cast<int>(item.state) << '\t'
+                 << item.received << '\t' << item.total << '\t'
+                 << EscapeField(Utf8(item.path)) << '\t'
+                 << EscapeField(Utf8(item.uri)) << '\n';
     }
-    out.close();
-    if (!out) { std::filesystem::remove(temp, ec); return; }
-    std::filesystem::rename(temp, path, ec);
-    if (ec) { ec.clear(); std::filesystem::remove(path, ec); ec.clear(); std::filesystem::rename(temp, path, ec); }
+    const auto bytes = contents.str();
+    std::string error;
+    (void)AtomicWritePrivateTextFile(DownloadsPathFor(root_, profile_name_), bytes, &error, "download history");
 }
 
 void BrowserApp::Impl::RefreshDownload(DownloadEntry& entry) {
@@ -4148,9 +4191,7 @@ void BrowserApp::Impl::RetryFailedDownloadsNow() {
     if (candidates.empty()) { Note(L"No failed downloads with a safe source are available to retry."); return; }
     const auto prompt = L"Retry " + std::to_wstring(candidates.size()) + L" failed download" +
         (candidates.size() == 1 ? L"?" : L"s?") +
-        L"
-
-WebCom will resume downloads the current browser session can resume. Otherwise it will reopen the validated HTTP(S) source page in a background tab. At most five sources are handled at once.";
+        L"\n\nWebCom will resume downloads the current browser session can resume. Otherwise it will reopen the validated HTTP(S) source page in a background tab. At most five sources are handled at once.";
     if (MessageBoxW(window_, prompt.c_str(), L"Retry failed downloads", MB_YESNO | MB_DEFBUTTON2 | MB_ICONQUESTION) != IDYES) return;
     std::size_t resumed = 0;
     std::size_t reopened = 0;
@@ -4785,13 +4826,12 @@ void BrowserApp::Impl::SaveReaderText() {
     dialog.Flags=OFN_OVERWRITEPROMPT|OFN_PATHMUSTEXIST|OFN_NOCHANGEDIR;
     if (!GetSaveFileNameW(&dialog)) return;
     const std::string utf = Utf8(reader->reader_text);
-    std::ofstream output(std::filesystem::path(file),std::ios::binary|std::ios::trunc);
-    static constexpr unsigned char bom[]{0xef,0xbb,0xbf};
-    if (!output || !output.write(reinterpret_cast<const char*>(bom),3) ||
-        !output.write(utf.data(),static_cast<std::streamsize>(utf.size()))) {
-        output.close(); DeleteFileW(file); Notice(L"The Reader text could not be saved."); return;
+    static constexpr std::string_view bom{"\xef\xbb\xbf", 3};
+    std::string error;
+    if (!SaveUserExportAtomically(std::filesystem::path(file), std::string(bom) + utf, &error)) {
+        Notice(L"The Reader text could not be saved. " + Wide(error)); return;
     }
-    output.close(); Note(L"Reader text saved: "+std::filesystem::path(file).filename().wstring());
+    Note(L"Reader text saved: "+std::filesystem::path(file).filename().wstring());
 }
 
 
@@ -4822,9 +4862,11 @@ void BrowserApp::Impl::SaveReaderHtml() {
     if(!GetSaveFileNameW(&dialog))return;
     std::wstring title=reader->title.starts_with(L"Reader: ")?reader->title.substr(8):reader->title;
     const auto html=BuildReaderHtml(title,reader->reader_source,reader->reader_text,reader->reader_text_scale,reader->reader_width_mode,reader->reader_serif);
-    std::ofstream output(std::filesystem::path(file),std::ios::binary|std::ios::trunc);
-    if(!output || !output.write(html.data(),static_cast<std::streamsize>(html.size()))){output.close();DeleteFileW(file);Notice(L"The Reader HTML could not be saved.");return;}
-    output.close();Note(L"Reader HTML saved: "+std::filesystem::path(file).filename().wstring());
+    std::string error;
+    if(!SaveUserExportAtomically(std::filesystem::path(file), html, &error)){
+        Notice(L"The Reader HTML could not be saved. "+Wide(error));return;
+    }
+    Note(L"Reader HTML saved: "+std::filesystem::path(file).filename().wstring());
 }
 
 void BrowserApp::Impl::SaveReaderMarkdown() {
@@ -4838,10 +4880,12 @@ void BrowserApp::Impl::SaveReaderMarkdown() {
     if(!GetSaveFileNameW(&dialog))return;
     std::wstring title=reader->title.starts_with(L"Reader: ")?reader->title.substr(8):reader->title;
     const auto markdown=BuildReaderMarkdown(title,reader->reader_source,reader->reader_text);
-    std::ofstream output(std::filesystem::path(file),std::ios::binary|std::ios::trunc);
-    static constexpr unsigned char bom[]{0xef,0xbb,0xbf};
-    if(!output || !output.write(reinterpret_cast<const char*>(bom),3) || !output.write(markdown.data(),static_cast<std::streamsize>(markdown.size()))){output.close();DeleteFileW(file);Notice(L"The Reader Markdown could not be saved.");return;}
-    output.close();Note(L"Reader Markdown saved: "+std::filesystem::path(file).filename().wstring());
+    static constexpr std::string_view bom{"\xef\xbb\xbf", 3};
+    std::string error;
+    if(!SaveUserExportAtomically(std::filesystem::path(file), std::string(bom) + markdown, &error)){
+        Notice(L"The Reader Markdown could not be saved. "+Wide(error));return;
+    }
+    Note(L"Reader Markdown saved: "+std::filesystem::path(file).filename().wstring());
 }
 
 DiagnosticsSnapshot BrowserApp::Impl::DiagnosticsSnapshotNow() const {
@@ -4902,11 +4946,10 @@ void BrowserApp::Impl::ExportRecoveryReportNow() {
     std::string error;
     const auto zip=BuildDiagnosticsZip(entries,&error);
     if(!zip){Notice(L"Recovery report could not be created. "+Wide(error));return;}
-    std::ofstream output(std::filesystem::path(file),std::ios::binary|std::ios::trunc);
-    if(!output){Notice(L"Recovery report could not be written.");return;}
-    output.write(reinterpret_cast<const char*>(zip->data()),static_cast<std::streamsize>(zip->size()));
-    output.close();
-    if(!output){DeleteFileW(file);Notice(L"Recovery report could not be finished.");return;}
+    if(!SaveUserExportAtomically(std::filesystem::path(file),
+            std::string_view(reinterpret_cast<const char*>(zip->data()),zip->size()), &error)){
+        Notice(L"Recovery report could not be saved. "+Wide(error));return;
+    }
     AppendRuntimeLog(root_,RuntimeLogLevel::Info,"support.recovery_report_exported","explicit local export",nullptr);
     Note(L"Recovery report saved: "+std::filesystem::path(file).filename().wstring());
 }
@@ -4972,11 +5015,10 @@ void BrowserApp::Impl::ExportDiagnosticsBundleNow() {
     std::string error;
     const auto zip=BuildDiagnosticsZip(entries,&error);
     if(!zip){Notice(L"Diagnostics bundle could not be created. "+Wide(error));return;}
-    std::ofstream output(std::filesystem::path(file),std::ios::binary|std::ios::trunc);
-    if(!output){Notice(L"Diagnostics bundle could not be written.");return;}
-    output.write(reinterpret_cast<const char*>(zip->data()),static_cast<std::streamsize>(zip->size()));
-    output.close();
-    if(!output){DeleteFileW(file);Notice(L"Diagnostics bundle could not be finished.");return;}
+    if(!SaveUserExportAtomically(std::filesystem::path(file),
+            std::string_view(reinterpret_cast<const char*>(zip->data()),zip->size()), &error)){
+        Notice(L"Diagnostics bundle could not be saved. "+Wide(error));return;
+    }
     Note(L"Support diagnostics bundle saved: "+std::filesystem::path(file).filename().wstring());
 }
 
@@ -5016,8 +5058,8 @@ void BrowserApp::Impl::StartUpdateCheck(bool background) {
         update_automation_=LoadUpdateAutomationState(root_);
         update_retry_=LoadUpdateRetryState(root_);
         const auto now=UnixNowSeconds();
-        const auto retry_remaining=UpdateRetryRemainingSeconds(update_retry_,now);
-        const bool quick_retry_ready=BackgroundUpdateQuickRetryAllowed(update_retry_.consecutive_failures) && retry_remaining==0;
+        const auto background_retry_remaining=UpdateRetryRemainingSeconds(update_retry_,now);
+        const bool quick_retry_ready=BackgroundUpdateQuickRetryAllowed(update_retry_.consecutive_failures) && background_retry_remaining==0;
         if(!quick_retry_ready && !BackgroundUpdateCheckDue(update_automation_,now)) {
             ScheduleAutomaticUpdateCheck(false);
             return;
@@ -5052,8 +5094,8 @@ void BrowserApp::Impl::StartUpdateCheck(bool background) {
         update_automation_=LoadUpdateAutomationState(root_);
         update_retry_=LoadUpdateRetryState(root_);
         const auto now=UnixNowSeconds();
-        const auto retry_remaining=UpdateRetryRemainingSeconds(update_retry_,now);
-        const bool quick_retry_ready=BackgroundUpdateQuickRetryAllowed(update_retry_.consecutive_failures) && retry_remaining==0;
+        const auto background_retry_remaining=UpdateRetryRemainingSeconds(update_retry_,now);
+        const bool quick_retry_ready=BackgroundUpdateQuickRetryAllowed(update_retry_.consecutive_failures) && background_retry_remaining==0;
         if(!quick_retry_ready && !BackgroundUpdateCheckDue(update_automation_,now)) {
             g_update_network_busy.store(false);
             ScheduleAutomaticUpdateCheck(false);
@@ -5462,16 +5504,11 @@ bool BrowserApp::Impl::PrepareAdBlockerProfileAssets(const std::filesystem::path
     const std::string rule_template((std::istreambuf_iterator<char>(rules_in)), std::istreambuf_iterator<char>());
     const auto rendered = RenderAdBlockerNetworkRules(rule_template, ad_blocker_site_exceptions_);
     if (!rendered) { if (message) *message=L"The bundled blocker network-rule template is invalid."; return false; }
-    const auto write_text=[&](const std::filesystem::path& path,std::string_view content)->bool{
-        const auto temporary=path.wstring()+L".tmp";
-        std::ofstream out(temporary,std::ios::binary|std::ios::trunc);
-        if(!out)return false;
-        out.write(content.data(),static_cast<std::streamsize>(content.size()));
-        out.close();
-        if(!out){std::filesystem::remove(temporary,error);return false;}
-        error.clear();std::filesystem::rename(temporary,path,error);
-        if(error){error.clear();std::filesystem::remove(path,error);error.clear();std::filesystem::rename(temporary,path,error);}
-        return !error;
+    const auto write_text = [&](const std::filesystem::path& path, std::string_view content) -> bool {
+        // Keep previous working per-profile network rules/config when a new
+        // render cannot be committed. Never truncate a predictable .tmp path.
+        std::string detail;
+        return AtomicWritePrivateTextFile(path, content, &detail, "ad-blocker profile asset");
     };
     if (!write_text(destination / L"network-rules.json", *rendered)) {
         if (message) *message=L"The profile-specific blocker network rules could not be written.";
@@ -7040,9 +7077,7 @@ void BrowserApp::Impl::Dispatch(UINT command, LPARAM extra) {
         const auto index=static_cast<std::size_t>(command-DeleteHistoryHostBase);
         if(index<sites.size()){
             const auto host=sites[index].host;
-            const auto prompt=L"Remove all WebCom history entries for "+host+L"?
-
-This does not clear cookies, site storage, permissions, bookmarks or downloaded files.";
+            const auto prompt=L"Remove all WebCom history entries for "+host+L"?\n\nThis does not clear cookies, site storage, permissions, bookmarks or downloaded files.";
             if(MessageBoxW(window_,prompt.c_str(),L"Clear site from history",MB_YESNO|MB_DEFBUTTON2|MB_ICONQUESTION)==IDYES){
                 const auto removed=DeleteHistoryHost(history_entries_,host);
                 if(removed){SaveHistory();native_scroll_=0;QueueUI();Note(L"Removed "+std::to_wstring(removed)+L" history entr"+(removed==1?L"y.":L"ies."));}

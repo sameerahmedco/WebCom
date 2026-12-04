@@ -131,6 +131,34 @@ int main(){
     invalid_transaction.failed_health_starts=1;
     Check(!SaveUpdateTransaction(root,invalid_transaction,&error),"failed-start count rejected outside health-check phase");
 
+    // Never truncate the old predictable temporary file or delete a target
+    // directory merely because atomic replacement cannot succeed.
+    {
+        std::ofstream stale(root / "updates.v1.tmp", std::ios::binary);
+        stale << "sentinel";
+    }
+    Check(SaveUpdateSettings(root,{ReleaseChannel::Stable,true,false},&error),
+          "update settings save does not reuse legacy predictable temp file");
+    {
+        std::ifstream stale(root / "updates.v1.tmp", std::ios::binary);
+        std::string value;
+        Check(static_cast<bool>(std::getline(stale,value)) && value == "sentinel",
+              "legacy temporary file is untouched");
+    }
+    {
+        const auto blocked=root / "blocked-settings";
+        std::filesystem::create_directories(blocked / "updates.v1",ec);
+        Check(!SaveUpdateSettings(blocked,{ReleaseChannel::Beta,true,false},&error),
+              "settings save rejects directory as target");
+        Check(std::filesystem::is_directory(blocked / "updates.v1"),
+              "failed settings save does not remove existing target directory");
+        const auto blocked_state=root / "blocked-transaction";
+        std::filesystem::create_directories(blocked_state / "update-state.v1",ec);
+        Check(!SaveUpdateTransaction(blocked_state,transaction,&error),
+              "transaction save rejects directory as target");
+        Check(std::filesystem::is_directory(blocked_state / "update-state.v1"),
+              "failed transaction save does not remove existing target directory");
+    }
     std::filesystem::remove_all(root,ec);
     std::cout<<checks<<" checks, "<<failures<<" failures\n"; return failures?1:0;
 }
