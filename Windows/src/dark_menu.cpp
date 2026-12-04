@@ -8,6 +8,7 @@
 #include <windowsx.h>
 #include <algorithm>
 #include <cwctype>
+#include <iterator>
 #include <limits>
 #include <string_view>
 #include <utility>
@@ -87,6 +88,10 @@ struct MenuState {
     int width = 0;
     int height = 0;
     int natural_height = 0;
+    int scroll_content_height = 0;
+    int scroll_view_bottom = 0;
+    int sticky_footer_index = -1;
+    int sticky_footer_height = 0;
     int scroll_offset = 0;
     int selected = -1;
     int pressed = -1;
@@ -95,6 +100,7 @@ struct MenuState {
     bool done = false;
     bool keyboard_selection = false;
     UINT result = 0;
+    MenuVisualStyle visual_style = MenuVisualStyle::Compact;
     HFONT font = nullptr;
     HFONT heading_font = nullptr;
     HFONT small_font = nullptr;
@@ -108,9 +114,19 @@ struct MenuState {
     std::vector<HWND> buttons;
     struct ZoomButton { HWND window = nullptr; int row = 0; int part = 0; UINT command = 0; };
     std::vector<ZoomButton> zoom_buttons;
+    struct TileButton { HWND window = nullptr; int row = 0; int part = 0; UINT command = 0; };
+    std::vector<TileButton> tile_buttons;
 
     int D(int value) const { return MulDiv(value, static_cast<int>(dpi), 96); }
     void ApplyPalette(const Palette* requested) {
+        if (visual_style != MenuVisualStyle::Compact) {
+            kBackground = RGB(28, 29, 31); kField = RGB(41, 43, 46);
+            kText = RGB(237, 239, 243); kMuted = RGB(175, 183, 195);
+            kHover = RGB(59, 63, 69); kDivider = RGB(65, 68, 73);
+            kFocus = RGB(128, 189, 255); kEmphasis = RGB(45, 86, 119);
+            kDisabled = RGB(111, 115, 122);
+            return;
+        }
         const auto palette = requested ? *requested : MakePalette(Appearance{}, "Default");
         kBackground = NativeColor(palette.frame); kField = NativeColor(palette.surface);
         kText = NativeColor(palette.ink); kMuted = NativeColor(palette.muted);
@@ -119,16 +135,44 @@ struct MenuState {
         kEmphasis = Blend(kFocus, kBackground, 9);
         kDisabled = Blend(kMuted, kBackground, 66);
     }
-    bool IsZoom(int index) const { return items[index].decrease_id || items[index].increase_id || items[index].extra_id; }
+    bool IsTiles(int index) const {
+        return items[index].kind == MenuRowKind::Tiles || items[index].kind == MenuRowKind::Footer;
+    }
+    bool IsZoom(int index) const {
+        return !IsTiles(index) && (items[index].decrease_id || items[index].increase_id || items[index].extra_id);
+    }
+    UINT TileCommand(int index, int part) const {
+        if (index < 0 || static_cast<std::size_t>(index) >= items.size()) return 0;
+        const auto& row = items[index];
+        if (!row.enabled || part < 0 || static_cast<std::size_t>(part) >= row.tiles.size()) return 0;
+        const auto& tile = row.tiles[part];
+        return tile.enabled ? tile.id : 0;
+    }
+    RECT TileRect(int index, int part) const {
+        RECT row = DisplayRow(index);
+        const int n = static_cast<int>(items[index].tiles.size());
+        if (n < 1) return row;
+        const int padding = D(14), gap = D(7);
+        const int available = std::max(n, width - 2 * padding - (n - 1) * gap);
+        const int left = padding + (available * part) / n + gap * part;
+        const int right = padding + (available * (part + 1)) / n + gap * part;
+        return {left, row.top + D(5), right, row.bottom - D(5)};
+    }
     UINT PartCommand(int index, int part) const {
         if (index < 0 || static_cast<std::size_t>(index) >= items.size()) return 0;
         const auto& item = items[index];
-        if (!item.enabled || item.separator) return 0;
+        if (!item.enabled || item.separator || IsTiles(index) || item.kind == MenuRowKind::Section) return 0;
         if (part == 3) return item.extra_id;
         if (IsZoom(index) && !item.zoom_controls_enabled) return 0;
         return part == 0 ? item.id : part == 1 ? item.decrease_id : item.increase_id;
     }
     UINT DefaultCommand(int index) const {
+        if (index < 0 || static_cast<std::size_t>(index) >= items.size()) return 0;
+        if (IsTiles(index)) {
+            for (int part = 0; part < static_cast<int>(items[index].tiles.size()); ++part)
+                if (const UINT command = TileCommand(index, part)) return command;
+            return 0;
+        }
         for (int part = 0; part <= 3; ++part)
             if (const UINT command = PartCommand(index, part)) return command;
         return 0;
@@ -145,6 +189,12 @@ struct MenuState {
     }
     UINT CommandAt(int index, POINT point) const {
         if (!Actionable(index)) return 0;
+        if (IsTiles(index)) {
+            for (int part = 0; part < static_cast<int>(items[index].tiles.size()); ++part)
+                { const RECT rect = TileRect(index, part);
+                  if (PtInRect(&rect, point)) return TileCommand(index, part); }
+            return 0;
+        }
         if (IsZoom(index)) {
             for (int part = 0; part <= 3; ++part) {
                 const RECT rect = ZoomRect(index, part);
@@ -154,14 +204,18 @@ struct MenuState {
         }
         return PartCommand(index, 0);
     }
-    int MaximumScroll() const { return std::max(0, natural_height - height); }
+    int MaximumScroll() const {
+        return std::max(0, scroll_content_height - scroll_view_bottom);
+    }
     RECT DisplayRow(int index) const {
+        if (index == sticky_footer_index)
+            return {0, height - D(8) - sticky_footer_height, width, height - D(8)};
         RECT rect = rows[index];
         OffsetRect(&rect, 0, -scroll_offset);
         return rect;
     }
-    bool FullyVisible(const RECT& rect) const {
-        return rect.top >= D(8) && rect.bottom <= height - D(8);
+    bool FullyVisible(const RECT& rect, bool footer = false) const {
+        return rect.top >= D(8) && rect.bottom <= (footer ? height - D(8) : scroll_view_bottom);
     }
     void End(UINT command = 0) {
         if (done) return;
@@ -176,6 +230,7 @@ struct MenuState {
         InvalidateRect(window, nullptr, FALSE);
         for (HWND button : buttons) if (button && IsWindowVisible(button)) InvalidateRect(button, nullptr, FALSE);
         for (const auto& button : zoom_buttons) if (button.window && IsWindowVisible(button.window)) InvalidateRect(button.window, nullptr, FALSE);
+        for (const auto& button : tile_buttons) if (button.window && IsWindowVisible(button.window)) InvalidateRect(button.window, nullptr, FALSE);
     }
     void LayoutButtons() {
         NativeLayoutBatch batch(window, placements);
@@ -184,14 +239,19 @@ struct MenuState {
             const RECT row = DisplayRow(static_cast<int>(i));
             // Fully visible native buttons supply accessible names/actions.
             // Partial rows are drawn by the clipped parent until scrolled in.
-            const bool visible = FullyVisible(row);
+            const bool visible = FullyVisible(row, static_cast<int>(i) == sticky_footer_index);
             const RECT button_rect = IsZoom(static_cast<int>(i)) ? ZoomRect(static_cast<int>(i), 0) : row;
             batch.Place(buttons[i], button_rect.left, button_rect.top,
                         button_rect.right - button_rect.left, button_rect.bottom - button_rect.top, visible);
         }
         for (const auto& button : zoom_buttons) {
-            const bool visible = FullyVisible(DisplayRow(button.row));
+            const bool visible = FullyVisible(DisplayRow(button.row), button.row == sticky_footer_index);
             const RECT rect = ZoomRect(button.row, button.part);
+            batch.Place(button.window, rect.left, rect.top, rect.right - rect.left, rect.bottom - rect.top, visible);
+        }
+        for (const auto& button : tile_buttons) {
+            const bool visible = FullyVisible(DisplayRow(button.row), button.row == sticky_footer_index);
+            const RECT rect = TileRect(button.row, button.part);
             batch.Place(button.window, rect.left, rect.top, rect.right - rect.left, rect.bottom - rect.top, visible);
         }
         batch.Commit();
@@ -201,8 +261,10 @@ struct MenuState {
         if (index < 0 || static_cast<std::size_t>(index) >= rows.size()) return;
         RECT display = DisplayRow(index);
         const int padding = D(12);
+        if (index == sticky_footer_index) return;
         if (display.top < padding) scroll_offset = rows[index].top - padding;
-        else if (display.bottom > height - padding) scroll_offset = rows[index].bottom - height + padding;
+        else if (display.bottom > scroll_view_bottom - padding)
+            scroll_offset = rows[index].bottom - scroll_view_bottom + padding;
         scroll_offset = std::clamp(scroll_offset, 0, MaximumScroll());
         LayoutButtons();
     }
@@ -218,6 +280,9 @@ struct MenuState {
             if (buttons[selected] && IsWindowVisible(buttons[selected]) && IsWindowEnabled(buttons[selected]))
                 focus = buttons[selected];
             else for (const auto& button : zoom_buttons)
+                if (button.row == selected && button.command == hovered_command &&
+                    IsWindowVisible(button.window) && IsWindowEnabled(button.window)) { focus = button.window; break; }
+            if (IsTiles(selected)) for (const auto& button : tile_buttons)
                 if (button.row == selected && button.command == hovered_command &&
                     IsWindowVisible(button.window) && IsWindowEnabled(button.window)) { focus = button.window; break; }
             SetFocus(focus);
@@ -254,9 +319,15 @@ struct MenuState {
     }
     int Hit(POINT point) const {
         if (point.x < 0 || point.x >= width || point.y < D(8) || point.y >= height - D(8)) return -1;
+        if (sticky_footer_index >= 0 && point.y >= scroll_view_bottom) {
+            const RECT footer = DisplayRow(sticky_footer_index);
+            return PtInRect(&footer, point) && Actionable(sticky_footer_index) ? sticky_footer_index : -1;
+        }
         point.y += scroll_offset;
-        for (std::size_t i = 0; i < rows.size(); ++i)
+        for (std::size_t i = 0; i < rows.size(); ++i) {
+            if (static_cast<int>(i) == sticky_footer_index) continue;
             if (PtInRect(&rows[i], point)) return Actionable(static_cast<int>(i)) ? static_cast<int>(i) : -1;
+        }
         return -1;
     }
     bool Inside(POINT point) const {
@@ -295,6 +366,39 @@ struct MenuState {
         DeleteObject(pen);
         DeleteObject(brush);
     }
+    RECT TileRectInRow(int index, int part, RECT parent_row) const {
+        RECT rect = TileRect(index, part);
+        const RECT displayed = DisplayRow(index);
+        OffsetRect(&rect, parent_row.left - displayed.left, parent_row.top - displayed.top);
+        return rect;
+    }
+    void DrawTile(HDC dc, int index, int part, RECT rect) const {
+        const auto& item = items[index];
+        if (part < 0 || static_cast<std::size_t>(part) >= item.tiles.size()) return;
+        const auto& tile = item.tiles[part];
+        const bool enabled = item.enabled && tile.enabled && tile.id != 0;
+        const bool highlighted = enabled && selected == index && hovered_command == tile.id;
+        const COLORREF tile_bg = highlighted ? kHover : kField;
+        RoundBox(dc, rect, tile_bg, D(12));
+        if (item.kind == MenuRowKind::Tiles)
+            Outline(dc, rect, highlighted ? kFocus : RGB(69, 111, 147), D(12));
+        const COLORREF label_color = enabled ? kText : kDisabled;
+        if (item.kind == MenuRowKind::Footer) {
+            RECT icon{rect.left + D(9), rect.top, rect.left + D(27), rect.bottom};
+            if (tile.icon == L"incognito") IncognitoIcon(dc, icon, label_color);
+            else DrawLabel(dc, tile.icon, icon, icon_font, kMuted, DT_CENTER);
+            RECT label{rect.left + D(29), rect.top, rect.right - D(6), rect.bottom};
+            DrawLabel(dc, tile.text, label, font, label_color);
+        } else {
+            RECT icon{rect.left,rect.top + D(6),rect.right,rect.top + D(33)};
+            if (tile.icon == L"incognito") IncognitoIcon(dc, icon, label_color);
+            else DrawLabel(dc, tile.icon, icon, icon_font, enabled ? kFocus : kDisabled, DT_CENTER);
+            RECT label{rect.left + D(4),rect.bottom - D(31),rect.right - D(4),rect.bottom - D(5)};
+            DrawLabel(dc, tile.text, label, small_font, label_color, DT_CENTER);
+        }
+        if (highlighted && keyboard_selection)
+            Outline(dc, rect, kFocus, D(12), std::max(1, D(1)));
+    }
     void DrawRow(HDC dc, int index, RECT rect) const {
         const MenuItem& item = items[index];
         SolidRect(dc, rect, kBackground);
@@ -306,6 +410,43 @@ struct MenuState {
             const int middle = (rect.top + rect.bottom) / 2;
             RECT line{D(16), middle, width - D(16), middle + 1};
             SolidRect(dc, line, kDivider);
+            return;
+        }
+        if (item.kind == MenuRowKind::Section) {
+            RECT title{D(17), rect.top + D(4), width - D(16), rect.bottom};
+            DrawLabel(dc, item.text, title, heading_font, kMuted);
+            return;
+        }
+        if (IsTiles(index)) {
+            for (int part = 0; part < static_cast<int>(item.tiles.size()); ++part)
+                DrawTile(dc, index, part, TileRectInRow(index, part, rect));
+            return;
+        }
+        if (item.kind == MenuRowKind::Banner) {
+            RECT banner{D(12), rect.top + D(4), width - D(12), rect.bottom - D(4)};
+            RoundBox(dc, banner, index == selected ? RGB(34, 106, 160) : RGB(19, 80, 127), D(12));
+            RECT icon{D(24), rect.top, D(47), rect.bottom};
+            DrawLabel(dc, item.icon, icon, icon_font, RGB(233, 245, 255), DT_CENTER);
+            RECT label{D(54), rect.top, width - D(21), rect.bottom};
+            DrawLabel(dc, item.text, label, heading_font, RGB(242, 247, 253));
+            return;
+        }
+        if (item.kind == MenuRowKind::ProfileCard) {
+            RECT card{D(12), rect.top + D(4), width - D(12), rect.bottom - D(4)};
+            RoundBox(dc, card, index == selected ? kHover : kField, D(14));
+            const int cy = (rect.top + rect.bottom) / 2;
+            RECT avatar{D(24), cy - D(18), D(60), cy + D(18)};
+            RoundBox(dc, avatar, item.swatch_rgb ? NativeColor(*item.swatch_rgb) : RGB(35, 151, 167), D(36));
+            if (!item.text.empty()) {
+                RECT initial{avatar.left,avatar.top,avatar.right,avatar.bottom};
+                DrawLabel(dc, item.text.substr(0,1), initial, heading_font, RGB(255,255,255), DT_CENTER);
+            }
+            RECT label{D(72), rect.top + D(8), width - D(32), rect.top + D(37)};
+            DrawLabel(dc, item.text, label, heading_font, kText);
+            RECT subtitle{D(72), rect.top + D(32), width - D(28), rect.bottom - D(8)};
+            DrawLabel(dc, item.shortcut, subtitle, small_font, kMuted);
+            RECT arrow{width - D(35), rect.top, width - D(15), rect.bottom};
+            DrawLabel(dc, L"\uE76C", arrow, icon_font, kMuted, DT_CENTER);
             return;
         }
         if (IsZoom(index)) {
@@ -325,7 +466,11 @@ struct MenuState {
             return;
         }
         const bool highlighted = index == selected;
-        if (item.emphasized || highlighted) {
+        if (visual_style != MenuVisualStyle::Compact) {
+            RECT card{D(12), rect.top, width - D(12), rect.bottom};
+            RoundBox(dc, card, highlighted ? kHover : kField, D(9));
+        }
+        if ((item.emphasized || highlighted) && visual_style == MenuVisualStyle::Compact) {
             RECT highlight = rect;
             highlight.left += D(8);
             highlight.right -= D(8);
@@ -390,13 +535,14 @@ struct MenuState {
             DrawFocusRect(dc, &focus);
         }
     }
-    void DrawControl(const DRAWITEMSTRUCT& draw, int row, int part = -1) {
+    void DrawControl(const DRAWITEMSTRUCT& draw, int row, int part = -1, bool tile = false) {
         const int w = static_cast<int>(draw.rcItem.right - draw.rcItem.left);
         const int h = static_cast<int>(draw.rcItem.bottom - draw.rcItem.top);
         HDC buffered = row_buffer.Begin(draw.hDC, w, h, true);
         HDC dc = buffered ? buffered : draw.hDC;
         const RECT bounds = buffered ? RECT{0, 0, w, h} : draw.rcItem;
-        if (part >= 0) DrawZoomButton(dc, row, part, bounds);
+        if (tile) DrawTile(dc, row, part, bounds);
+        else if (part >= 0) DrawZoomButton(dc, row, part, bounds);
         else DrawRow(dc, row, bounds);
         if (buffered) BitBlt(draw.hDC, draw.rcItem.left, draw.rcItem.top, w, h, dc, 0, 0, SRCCOPY);
     }
@@ -409,12 +555,19 @@ struct MenuState {
         SolidRect(dc, client, kBackground);
         Outline(dc, client, kDivider, D(24));
         const int saved = SaveDC(dc);
-        IntersectClipRect(dc, 0, D(8), width, height - D(8));
+        IntersectClipRect(dc, 0, D(8), width, scroll_view_bottom);
         for (std::size_t i = 0; i < rows.size(); ++i) {
+            if (static_cast<int>(i) == sticky_footer_index) continue;
             const RECT row = DisplayRow(static_cast<int>(i));
-            if (row.bottom > D(8) && row.top < height - D(8)) DrawRow(dc, static_cast<int>(i), row);
+            if (row.bottom > D(8) && row.top < scroll_view_bottom)
+                DrawRow(dc, static_cast<int>(i), row);
         }
-        RestoreDC(dc, saved);
+        RestoreDC(dc);
+        if (sticky_footer_index >= 0) {
+            const RECT footer = DisplayRow(sticky_footer_index);
+            SolidRect(dc, {D(12), footer.top - D(2), width - D(12), footer.top - D(1)}, kDivider);
+            DrawRow(dc, sticky_footer_index, footer);
+        }
         if (MaximumScroll()) {
             if (scroll_offset > 0) {
                 RECT indicator{0, 0, width, D(9)};
@@ -422,7 +575,7 @@ struct MenuState {
                 DrawLabel(dc, L"\uE70E", indicator, icon_font, kMuted, DT_CENTER);
             }
             if (scroll_offset < MaximumScroll()) {
-                RECT indicator{0, height - D(9), width, height};
+                RECT indicator{0, scroll_view_bottom - D(9), width, scroll_view_bottom};
                 SolidRect(dc, indicator, kBackground);
                 DrawLabel(dc, L"\uE70D", indicator, icon_font, kMuted, DT_CENTER);
             }
@@ -430,15 +583,37 @@ struct MenuState {
         if (buffered) chrome_buffer.Present(target, paint.rcPaint);
         EndPaint(window, &paint);
     }
+    void TileStep(int direction) {
+        if (selected < 0 || !IsTiles(selected)) return;
+        const int count = static_cast<int>(items[selected].tiles.size());
+        if (!count) return;
+        int start = 0;
+        for (int part = 0; part < count; ++part)
+            if (TileCommand(selected,part) == hovered_command) { start = part; break; }
+        for (int offset = 1; offset <= count; ++offset) {
+            const int part = (start + direction * offset + count * 2) % count;
+            const UINT command = TileCommand(selected, part);
+            if (!command) continue;
+            hovered_command = command;
+            keyboard_selection = true;
+            for (const auto& button : tile_buttons)
+                if (button.row == selected && button.part == part &&
+                    IsWindowVisible(button.window)) { SetFocus(button.window); break; }
+            Invalidate();
+            break;
+        }
+    }
     bool Key(UINT key) {
         switch (key) {
         case VK_ESCAPE: case VK_MENU: case VK_F10: End(); return true;
         case VK_LEFT:
+            if (Actionable(selected) && IsTiles(selected)) { TileStep(-1); return true; }
             if (Actionable(selected) && IsZoom(selected)) {
                 if (const UINT command = PartCommand(selected, 1)) End(command);
             } else End();
             return true;
         case VK_RIGHT:
+            if (Actionable(selected) && IsTiles(selected)) { TileStep(1); return true; }
             if (Actionable(selected) && IsZoom(selected))
                 if (const UINT command = PartCommand(selected, 2)) End(command);
             if (Actionable(selected) && !IsZoom(selected) && !items[selected].shortcut.empty() &&
@@ -505,6 +680,10 @@ LRESULT CALLBACK MenuWindowProc(HWND window, UINT message, WPARAM wparam, LPARAM
             state->DrawControl(*draw, button.row, button.part);
             return TRUE;
         }
+        for (const auto& button : state->tile_buttons) if (button.window == draw->hwndItem) {
+            state->DrawControl(*draw, button.row, button.part, true);
+            return TRUE;
+        }
         break;
     }
     case WM_MOUSEMOVE: {
@@ -543,6 +722,8 @@ LRESULT CALLBACK MenuWindowProc(HWND window, UINT message, WPARAM wparam, LPARAM
                 state->hovered_command = state->PartCommand(state->selected, 0);
             } else for (const auto& zoom : state->zoom_buttons) if (zoom.window == button) {
                 state->selected = zoom.row; state->hovered_command = zoom.command; break;
+            } else for (const auto& tile : state->tile_buttons) if (tile.window == button) {
+                state->selected = tile.row; state->hovered_command = tile.command; break;
             }
             state->keyboard_selection = true;
             state->Invalidate();
@@ -558,6 +739,10 @@ LRESULT CALLBACK MenuWindowProc(HWND window, UINT message, WPARAM wparam, LPARAM
             }
             for (const auto& zoom_button : state->zoom_buttons) if (zoom_button.window == button && state->Actionable(zoom_button.row)) {
                 if (const UINT command = state->PartCommand(zoom_button.row, zoom_button.part)) state->End(command);
+                break;
+            }
+            for (const auto& tile : state->tile_buttons) if (tile.window == button) {
+                if (const UINT command = state->TileCommand(tile.row, tile.part)) state->End(command);
                 break;
             }
         }
@@ -602,7 +787,8 @@ struct ResourceCleanup {
 } // namespace
 
 UINT ShowDarkMenu(HWND owner, POINT anchor_screen, const std::vector<MenuItem>& items,
-                  UINT dpi, int width_dip, bool align_right, const Palette* palette, bool reduce_motion) {
+                  UINT dpi, int width_dip, bool align_right, const Palette* palette, bool reduce_motion,
+                  MenuVisualStyle visual_style) {
     if (!owner || !IsWindow(owner) || items.empty() || items.size() > 512) return 0;
     const HWND existing = static_cast<HWND>(GetPropW(owner, kActiveMenuProperty));
     if (existing && IsWindow(existing)) SendMessageW(existing, WM_CANCELMODE, 0, 0);
@@ -614,12 +800,18 @@ UINT ShowDarkMenu(HWND owner, POINT anchor_screen, const std::vector<MenuItem>& 
     state.instance = GetModuleHandleW(nullptr);
     state.previous_focus = GetFocus();
     state.dpi = std::clamp(dpi, 72u, 768u);
+    state.visual_style = visual_style;
     state.ApplyPalette(palette);
     state.items = items;
     for (auto& item : state.items) {
         item.text = BoundedLabel(item.text, 512);
         item.shortcut = BoundedLabel(item.shortcut, 80);
         item.icon = BoundedLabel(item.icon, 20);
+        if (item.tiles.size() > 3) item.tiles.resize(3);
+        for (auto& tile : item.tiles) {
+            tile.text = BoundedLabel(tile.text, 60);
+            tile.icon = BoundedLabel(tile.icon, 20);
+        }
     }
     state.buttons.resize(items.size(), nullptr);
     state.width = state.D(std::clamp(width_dip, 220, 600));
@@ -640,7 +832,14 @@ UINT ShowDarkMenu(HWND owner, POINT anchor_screen, const std::vector<MenuItem>& 
     state.rows.reserve(items.size());
     for (const auto& item : state.items) {
         const bool zoom = item.decrease_id || item.increase_id || item.extra_id;
-        const int row_height = state.D(item.separator ? 10 : item.emphasized ? 44 : zoom ? 44 : 32);
+        int row_dip = item.separator ? 12 : item.emphasized ? 44 : zoom ? 44 : 32;
+        if (item.kind == MenuRowKind::Section) row_dip = 32;
+        else if (item.kind == MenuRowKind::Banner) row_dip = 52;
+        else if (item.kind == MenuRowKind::ProfileCard) row_dip = 79;
+        else if (item.kind == MenuRowKind::Tiles) row_dip = 75;
+        else if (item.kind == MenuRowKind::Footer) row_dip = 50;
+        else if (state.visual_style != MenuVisualStyle::Compact && !item.separator) row_dip = 38;
+        const int row_height = state.D(row_dip);
         state.rows.push_back({0, y, state.width, y + row_height});
         y += row_height;
     }
@@ -655,6 +854,16 @@ UINT ShowDarkMenu(HWND owner, POINT anchor_screen, const std::vector<MenuItem>& 
         work.bottom - work.top - margin * 2 < state.D(80)) return 0;
     state.width = std::min(state.width, std::max(1, static_cast<int>(work.right - work.left) - margin * 2));
     state.height = std::min(state.natural_height, std::max(1, static_cast<int>(work.bottom - work.top) - margin * 2));
+    state.scroll_content_height = state.natural_height;
+    state.scroll_view_bottom = state.height - state.D(8);
+    if (state.visual_style != MenuVisualStyle::Compact && !state.rows.empty() &&
+        state.items.back().kind == MenuRowKind::Footer && state.height >= state.D(180)) {
+        state.sticky_footer_index = static_cast<int>(state.rows.size()) - 1;
+        const RECT footer = state.rows.back();
+        state.sticky_footer_height = footer.bottom - footer.top;
+        state.scroll_content_height = footer.top + state.D(8);
+        state.scroll_view_bottom -= state.sticky_footer_height;
+    }
     for (auto& row : state.rows) row.right = state.width;
     int left = anchor_screen.x - (align_right ? state.width : 0);
     int top = anchor_screen.y;
@@ -712,6 +921,21 @@ UINT ShowDarkMenu(HWND owner, POINT anchor_screen, const std::vector<MenuItem>& 
                 if (button) {
                     EnableWindow(button, state.PartCommand(static_cast<int>(i), part) ? TRUE : FALSE);
                     state.zoom_buttons.push_back({button, static_cast<int>(i), part, command});
+                }
+            }
+        }
+        if (state.IsTiles(static_cast<int>(i))) {
+            for (int part = 0; part < static_cast<int>(item.tiles.size()); ++part) {
+                const auto& tile = item.tiles[part];
+                if (!tile.id) continue;
+                const RECT bounds = state.TileRect(static_cast<int>(i), part);
+                HWND button = CreateWindowExW(0, L"BUTTON", tile.text.c_str(),
+                    WS_CHILD | WS_TABSTOP | BS_OWNERDRAW | BS_NOTIFY,
+                    bounds.left, bounds.top, bounds.right - bounds.left, bounds.bottom - bounds.top,
+                    popup, reinterpret_cast<HMENU>(static_cast<UINT_PTR>(0x6000 + i * 4 + part)), state.instance, nullptr);
+                if (button) {
+                    EnableWindow(button, state.TileCommand(static_cast<int>(i), part) ? TRUE : FALSE);
+                    state.tile_buttons.push_back({button, static_cast<int>(i), part, tile.id});
                 }
             }
         }

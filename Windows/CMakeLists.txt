@@ -625,7 +625,8 @@ if(WEBCOM_BUILD_APP)
     add_library(webcom_windows_compile_smoke OBJECT
         tests/windows_msvc_compile_smoke.cpp
         src/annotation_editor.cpp
-        src/app.cpp)
+        src/app.cpp
+        src/dark_menu.cpp)
     target_compile_features(webcom_windows_compile_smoke PRIVATE cxx_std_20)
     set_target_properties(webcom_windows_compile_smoke PROPERTIES CXX_EXTENSIONS OFF)
     target_include_directories(webcom_windows_compile_smoke PRIVATE

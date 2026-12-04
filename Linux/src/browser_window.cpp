@@ -22,6 +22,12 @@
 #include <QToolBar>
 #include <QMenuBar>
 #include <QMenu>
+#include <QWidgetAction>
+#include <QPixmap>
+#include <QIcon>
+#include <QFont>
+#include <QPainter>
+#include <QStyle>
 #include <QAction>
 #include <QWebEngineView>
 #include <QWebEnginePage>
@@ -78,6 +84,26 @@ QString Q(const std::string& v){return QString::fromUtf8(v);}std::string S(const
 std::wstring W(const QString& v){return v.toStdWString();}
 quint64 NowMs(){return static_cast<quint64>(QDateTime::currentMSecsSinceEpoch());}
 QString LowerProfile(QString s){return s.toLower();}
+QIcon ProfileAvatarIcon(const QString& name){
+    static constexpr QRgb shades[]={0xff2396a7,0xff6d4caf,0xffbd6736,0xffb23f82,
+                                    0xff486eae,0xff4a906f,0xff8169a6,0xffbb8b32};
+    unsigned id=0;
+    for(const auto c:name)id=id*33u+c.unicode();
+    QPixmap picture(28,28);picture.fill(Qt::transparent);
+    QPainter painter(&picture);painter.setRenderHint(QPainter::Antialiasing);
+    painter.setPen(Qt::NoPen);painter.setBrush(QColor::fromRgba(shades[id%8]));
+    painter.drawEllipse(QRectF(2,2,24,24));
+    QFont font=painter.font();font.setPixelSize(13);font.setBold(true);painter.setFont(font);
+    painter.setPen(Qt::white);painter.drawText(picture.rect(),Qt::AlignCenter,name.left(1).toUpper());
+    return QIcon(picture);
+}
+QIcon MoreMenuIcon(){
+    QPixmap picture(24,24);picture.fill(Qt::transparent);
+    QPainter painter(&picture);painter.setRenderHint(QPainter::Antialiasing);
+    painter.setPen(Qt::NoPen);painter.setBrush(QColor(207,214,223));
+    for(int y:{5,12,19})painter.drawEllipse(QPointF(12,y),1.8,1.8);
+    return QIcon(picture);
+}
 }
 
 BrowserWindow::BrowserWindow(bool privateMode,QWidget* parent):QMainWindow(parent),root_(privateMode?std::filesystem::path{}:webcom::linuxhost::DataRoot()),privateMode_(privateMode){
@@ -118,25 +144,281 @@ void BrowserWindow::buildUi(){
     auto* back=toolbar_->addAction("Back");auto* forward=toolbar_->addAction("Forward");auto* reload=toolbar_->addAction("Reload");auto* home=toolbar_->addAction("New Tab");
     omnibox_=new QLineEdit(this);omnibox_->setClearButtonEnabled(true);omnibox_->setPlaceholderText("Search Google or type a URL");toolbar_->addWidget(omnibox_);
     workspace_=new QComboBox(this);workspace_->setMinimumWidth(130);toolbar_->addWidget(workspace_);
-    auto* star=toolbar_->addAction("Bookmark");auto* menu=toolbar_->addAction("Menu");menu->setText("☰");
+    auto* star=toolbar_->addAction("Bookmark");
+    profileAction_=toolbar_->addAction("D");
+    profileAction_->setIcon(ProfileAvatarIcon(QStringLiteral("Default")));
+    profileAction_->setToolTip("WebCom profiles");
+    profileAction_->setStatusTip("Open WebCom profile switcher");
+    auto* menu=toolbar_->addAction("Menu");menu->setText(QStringLiteral("\u22EE"));
+    menu->setIcon(MoreMenuIcon());
+    menu->setToolTip("Customize and control WebCom");
     connect(back,&QAction::triggered,this,[this]{if(auto*v=currentView())v->back();});connect(forward,&QAction::triggered,this,[this]{if(auto*v=currentView())v->forward();});connect(reload,&QAction::triggered,this,[this]{if(auto*v=currentView())v->reload();});connect(home,&QAction::triggered,this,[this]{createTab();});connect(star,&QAction::triggered,this,[this]{addBookmark();});
     connect(omnibox_,&QLineEdit::returnPressed,this,[this]{navigate(omnibox_->text());});connect(tabs_,&QTabWidget::currentChanged,this,&BrowserWindow::onCurrentTabChanged);connect(tabs_,&QTabWidget::tabCloseRequested,this,&BrowserWindow::closeTab);connect(workspace_,&QComboBox::currentTextChanged,this,[this](const QString& name){if(auto*p=currentSavedProfile()){p->active_workspace=S(name);applyWorkspaceVisibility();saveState();}});
     tabs_->tabBar()->setContextMenuPolicy(Qt::CustomContextMenu);connect(tabs_->tabBar(),&QWidget::customContextMenuRequested,this,&BrowserWindow::showTabContextMenu);
     new QShortcut(QKeySequence("Ctrl+L"),this,[this]{focusOmnibox();});new QShortcut(QKeySequence("Ctrl+Shift+A"),this,[this]{showTabSearch();});new QShortcut(QKeySequence("Ctrl+Shift+T"),this,[this]{reopenClosedTab();});
     new QShortcut(QKeySequence::Find,this,[this]{findInPage();});new QShortcut(QKeySequence("Ctrl++"),this,[this]{zoomIn();});new QShortcut(QKeySequence("Ctrl+-"),this,[this]{zoomOut();});new QShortcut(QKeySequence("Ctrl+0"),this,[this]{zoomReset();});
-    buildMenus();connect(menu,&QAction::triggered,this,[this,menu]{if(auto*m=menuBar()->findChild<QMenu*>("mainMenu"))m->popup(toolbar_->mapToGlobal(QPoint(toolbar_->width()-m->sizeHint().width(),toolbar_->height())));});
+    buildMenus();
+    connect(profileAction_,&QAction::triggered,this,[this]{showProfilePopup();});
+    connect(menu,&QAction::triggered,this,[this]{
+        if(auto*m=menuBar()->findChild<QMenu*>("mainMenu"))
+            m->popup(toolbar_->mapToGlobal(QPoint(toolbar_->width()-m->sizeHint().width(),toolbar_->height())));
+    });
+    // The top-right controls now own navigation, as in the new browser chrome.
+    // The conventional menubar remains an internal action host for shortcuts.
+    menuBar()->hide();
+}
+
+// Popups use Qt widgets and QAction signals; this is presentation-only and
+// reuses the existing browser/profile commands and WebEngine runtime.
+namespace {
+void StyleWebComPopup(QMenu& menu) {
+    menu.setMinimumWidth(362);
+    menu.setStyleSheet(R"CSS(
+        QMenu { background: #1d1e21; color: #edf0f5; border: 1px solid #464950;
+                border-radius: 14px; padding: 8px 0; }
+        QMenu::item { background: #292b30; color: #edf0f5; padding: 10px 16px;
+                      margin: 1px 11px; border-radius: 9px; min-height: 20px; }
+        QMenu::item:selected { background: #41464d; }
+        QMenu::item:disabled { color: #7b828c; }
+        QMenu::separator { height: 9px; background: transparent; }
+    )CSS");
+}
+void AddWebComSection(QMenu* menu,const QString& title) {
+    auto* label=new QLabel(title,menu);
+    label->setStyleSheet("color:#aeb5c0;font:600 11px 'Segoe UI',sans-serif;"
+                         "padding:12px 16px 4px;background:#1d1e21;");
+    auto* action=new QWidgetAction(menu);
+    action->setDefaultWidget(label);
+    menu->addAction(action);
+}
+QPushButton* AddWebComProfileCard(QMenu* menu,QString name,QString detail) {
+    auto* card=new QPushButton(menu);
+    card->setObjectName("webcomProfileCard");
+    card->setMinimumHeight(77);
+    card->setStyleSheet("QPushButton#webcomProfileCard{background:#2a2c30;border:0;"
+                        "border-radius:13px;margin:5px 12px;padding:8px;text-align:left;}"
+                        "QPushButton#webcomProfileCard:hover{background:#3c424a;}");
+    auto* row=new QHBoxLayout(card);row->setContentsMargins(13,4,13,4);row->setSpacing(12);
+    auto* avatar=new QLabel(name.left(1).toUpper(),card);
+    avatar->setObjectName("profileAvatar");
+    avatar->setFixedSize(42,42);avatar->setAlignment(Qt::AlignCenter);
+    avatar->setAttribute(Qt::WA_TransparentForMouseEvents);
+    avatar->setStyleSheet("background:#2396a7;color:white;border-radius:21px;font-weight:700;font-size:18px;");
+    row->addWidget(avatar);
+    auto* labels=new QWidget(card);
+    labels->setAttribute(Qt::WA_TransparentForMouseEvents);
+    auto* column=new QVBoxLayout(labels);column->setContentsMargins(0,0,0,0);column->setSpacing(2);
+    auto* title=new QLabel(name,labels);title->setObjectName("profileTitle");
+    title->setStyleSheet("color:#eef0f4;font-weight:600;font-size:13px;");
+    title->setWordWrap(false);
+    auto* subtitle=new QLabel(detail,labels);
+    subtitle->setStyleSheet("color:#abb5c2;font-size:11px;");
+    column->addWidget(title);column->addWidget(subtitle);row->addWidget(labels,1);
+    auto* arrow=new QLabel(QStringLiteral("\u203A"),card);
+    arrow->setStyleSheet("color:#aeb5c0;font-size:20px;");row->addWidget(arrow);
+    auto* action=new QWidgetAction(menu);action->setDefaultWidget(card);menu->addAction(action);
+    return card;
+}
+QPushButton* WebComTile(QWidget* parent,const QString& text) {
+    auto* button=new QPushButton(text,parent);
+    button->setMinimumHeight(64);
+    button->setStyleSheet("QPushButton{background:#292e35;color:#d6e7ff;border:1px solid #2d648a;"
+                          "border-radius:12px;font-size:12px;padding:5px;}"
+                          "QPushButton:hover{background:#34475a;border-color:#79bbff;}"
+                          "QPushButton:focus{border:2px solid #b0d7ff;}");
+    return button;
+}
 }
 
 void BrowserWindow::buildMenus(){
     auto* main=menuBar()->addMenu("WebCom");main->setObjectName("mainMenu");
-    auto add=[&](QString text,QKeySequence key,auto fn){auto*a=main->addAction(text);if(!key.isEmpty())a->setShortcut(key);connect(a,&QAction::triggered,this,fn);return a;};
-    add("New tab",QKeySequence::AddTab,[this]{createTab();});add("New private window",QKeySequence("Ctrl+Shift+N"),[this]{openPrivateWindow();});add("Close tab",QKeySequence::Close,[this]{closeTab(tabs_->currentIndex());});add("Reopen closed tab",QKeySequence("Ctrl+Shift+T"),[this]{reopenClosedTab();});add("Search tabs",QKeySequence("Ctrl+Shift+A"),[this]{showTabSearch();});main->addSeparator();
-    add("History",QKeySequence("Ctrl+H"),[this]{showHistory();});add("Downloads",QKeySequence("Ctrl+J"),[this]{showDownloads();});add("Bookmarks",QKeySequence("Ctrl+Shift+O"),[this]{showBookmarks();});add("Saved sessions",{},[this]{showSessions();});main->addSeparator();
-    add("Workspaces: New",{},[this]{addWorkspace();});add("Save current session",{},[this]{saveSession();});add("Close duplicate tabs",{},[this]{closeDuplicateTabs();});add("Sleep other tabs",{},[this]{sleepOtherTabs();});verticalTabsAction_=add("Vertical tabs",QKeySequence("Ctrl+Shift+V"),[this]{toggleVerticalTabs();});verticalTabsAction_->setCheckable(true);main->addSeparator();
-    add("Search engine...",{},[this]{chooseSearchProvider();});add("Extensions",{},[this]{showExtensions();});add("Install extension...",{},[this]{installExtension();});add("Pause/resume ad blocker on this site",{},[this]{toggleAdBlockForSite();});add("Privacy manager",QKeySequence("Ctrl+Shift+Del"),[this]{showPrivacy();});add("Profile backup (full)...",{},[this]{exportProfileBackup(true);});add("Profile backup (privacy-light)...",{},[this]{exportProfileBackup(false);});add("Restore profile backup...",{},[this]{restoreProfileBackup();});main->addSeparator();
-    add("Find in page",QKeySequence::Find,[this]{findInPage();});add("Zoom in",QKeySequence("Ctrl++"),[this]{zoomIn();});add("Zoom out",QKeySequence("Ctrl+-"),[this]{zoomOut();});add("Reset zoom",QKeySequence("Ctrl+0"),[this]{zoomReset();});add("Save page as PDF...",QKeySequence("Ctrl+Shift+P"),[this]{savePagePdf();});main->addSeparator();
-    add("Reader mode",QKeySequence("F9"),[this]{readerMode();});add("Split view",QKeySequence("Ctrl+Shift+2"),[this]{openSplitView();});add("Site information",{},[this]{siteInfo();});add("Add current page to New Tab",{},[this]{addHomeShortcut();});add("Capture viewport...",QKeySequence("Ctrl+Shift+S"),[this]{captureViewport();});add("Developer tools",QKeySequence("F12"),[this]{if(auto*v=currentView()){auto* dev=new QWebEngineView(this);dev->setAttribute(Qt::WA_DeleteOnClose);dev->setWindowFlag(Qt::Window);dev->setPage(new QWebEnginePage(runtime_->profile(),dev));v->page()->setDevToolsPage(dev->page());dev->resize(1000,700);dev->show();}});add("Check for updates...",{},[this]{checkForUpdates();});main->addSeparator();
-    add("Profiles",{},[this]{showProfiles();});add("Settings",{},[this]{showSettings();});add("Getting started",{},[this]{showWelcome();});add("Recovery & diagnostics",{},[this]{showRecovery();});add("Diagnostics",{},[this]{showDiagnostics();});add("Make WebCom default browser...",{},[this]{makeDefaultBrowser();});add("About WebCom",{},[this]{showAbout();});
+    StyleWebComPopup(*main);
+    auto add=[&](QString label,QKeySequence key,auto fn){
+        auto* action=main->addAction(label);
+        if(!key.isEmpty())action->setShortcut(key);
+        connect(action,&QAction::triggered,this,fn);
+        return action;
+    };
+    // Default-browser banner.
+    auto* banner=new QWidget(main);
+    auto* bannerLayout=new QHBoxLayout(banner);
+    bannerLayout->setContentsMargins(13,4,13,4);
+    auto* setDefault=new QPushButton("Set WebCom as your default browser",banner);
+    setDefault->setMinimumHeight(41);
+    setDefault->setStyleSheet("QPushButton{background:#155584;color:white;border:0;border-radius:11px;"
+        "font-weight:600;text-align:left;padding:9px 14px;}"
+        "QPushButton:hover{background:#2372a8;}");
+    bannerLayout->addWidget(setDefault);
+    auto* bannerAction=new QWidgetAction(main);bannerAction->setDefaultWidget(banner);main->addAction(bannerAction);
+    connect(setDefault,&QPushButton::clicked,this,[this,main]{main->hide();makeDefaultBrowser();});
+
+    // Chrome-style quick actions without changing existing profile/window semantics.
+    auto* quick=new QWidget(main);auto* quickRow=new QHBoxLayout(quick);
+    quickRow->setContentsMargins(13,3,13,3);quickRow->setSpacing(7);
+    auto* newTab=WebComTile(quick,QStringLiteral("\uFF0B\nNew tab"));
+    auto* profiles=WebComTile(quick,QStringLiteral("\u25C9\nProfiles"));
+    auto* privateWindow=WebComTile(quick,QStringLiteral("\u263E\nPrivate window"));
+    for(auto* button:{newTab,profiles,privateWindow})quickRow->addWidget(button,1);
+    auto* quickAction=new QWidgetAction(main);quickAction->setDefaultWidget(quick);main->addAction(quickAction);
+    connect(newTab,&QPushButton::clicked,this,[this,main]{main->hide();createTab();});
+    connect(profiles,&QPushButton::clicked,this,[this,main]{main->hide();showProfilePopup();});
+    connect(privateWindow,&QPushButton::clicked,this,[this,main]{main->hide();openPrivateWindow();});
+
+    AddWebComSection(main,"Your WebCom");
+    auto* current=AddWebComProfileCard(main,Q(profileName_),"Local profile  |  Switch or manage");
+    connect(current,&QPushButton::clicked,this,[this,main]{main->hide();showProfilePopup();});
+    connect(main,&QMenu::aboutToShow,this,[this,current]{
+        if(auto* label=current->findChild<QLabel*>("profileTitle"))label->setText(Q(profileName_));
+        if(auto* avatar=current->findChild<QLabel*>("profileAvatar"))avatar->setText(Q(profileName_).left(1).toUpper());
+    });
+    add("Passwords and autofill",{},[this]{navigateInternal("webcom:passwords");});
+    add("History",QKeySequence("Ctrl+H"),[this]{showHistory();});
+    add("Downloads",QKeySequence("Ctrl+J"),[this]{showDownloads();});
+    add("Bookmarks",QKeySequence("Ctrl+Shift+O"),[this]{showBookmarks();});
+    add("Search tabs and groups",QKeySequence("Ctrl+Shift+A"),[this]{showTabSearch();});
+    add("Extensions",{},[this]{showExtensions();});
+    add("Delete browsing data",QKeySequence("Ctrl+Shift+Del"),[this]{clearBrowsingData();});
+
+    AddWebComSection(main,"Tools and actions");
+    auto* zoom=new QWidget(main);auto* zoomLayout=new QHBoxLayout(zoom);
+    zoomLayout->setContentsMargins(16,4,16,4);zoomLayout->setSpacing(8);
+    auto* zoomText=new QLabel("Zoom",zoom);zoomText->setStyleSheet("color:#edf0f5;");
+    auto* minus=new QPushButton("-",zoom);auto* percent=new QPushButton("100%",zoom);
+    auto* plus=new QPushButton("+",zoom);auto* full=new QPushButton("[]",zoom);
+    for(auto* button:{minus,percent,plus,full}){
+        button->setFixedHeight(30);button->setMinimumWidth(button==percent?56:32);
+        button->setStyleSheet("QPushButton{background:#383c42;color:#ecf0f6;border:0;border-radius:15px;}"
+            "QPushButton:hover{background:#506074;}");
+    }
+    zoomLayout->addWidget(zoomText,1);zoomLayout->addWidget(minus);
+    zoomLayout->addWidget(percent);zoomLayout->addWidget(plus);zoomLayout->addWidget(full);
+    auto* zoomAction=new QWidgetAction(main);zoomAction->setDefaultWidget(zoom);main->addAction(zoomAction);
+    connect(main,&QMenu::aboutToShow,this,[this,percent]{
+        percent->setText(QString::number(qRound((currentView()?currentView()->zoomFactor():1.0)*100))+"%");
+    });
+    connect(minus,&QPushButton::clicked,this,[this]{zoomOut();});
+    connect(plus,&QPushButton::clicked,this,[this]{zoomIn();});
+    connect(percent,&QPushButton::clicked,this,[this]{zoomReset();});
+    connect(full,&QPushButton::clicked,this,[this,main]{main->hide();isFullScreen()?showNormal():showFullScreen();});
+    // Keep the root panel close to one screen at 100% / 125% scaling; the
+    // lower-frequency tools retain their existing handlers in grouped menus.
+    auto* findMenu=main->addMenu("Find and edit");
+    StyleWebComPopup(*findMenu);
+    auto addFind=[&](QString label,QKeySequence key,auto fn){
+        auto* action=findMenu->addAction(label);
+        if(!key.isEmpty())action->setShortcut(key);
+        connect(action,&QAction::triggered,this,fn);
+        return action;
+    };
+    addFind("Find in page",QKeySequence::Find,[this]{findInPage();});
+    addFind("Reader mode",QKeySequence("F9"),[this]{readerMode();});
+    auto* captureMenu=main->addMenu("Capture and save");
+    StyleWebComPopup(*captureMenu);
+    auto addCapture=[&](QString label,QKeySequence key,auto fn){
+        auto* action=captureMenu->addAction(label);
+        if(!key.isEmpty())action->setShortcut(key);
+        connect(action,&QAction::triggered,this,fn);
+        return action;
+    };
+    addCapture("Save page as PDF",QKeySequence("Ctrl+Shift+P"),[this]{savePagePdf();});
+    addCapture("Capture screenshot",QKeySequence("Ctrl+Shift+S"),[this]{captureViewport();});
+    addCapture("Site information",{},[this]{siteInfo();});
+    add("Split view",QKeySequence("Ctrl+Shift+2"),[this]{openSplitView();});
+
+    auto* moreTools=main->addMenu("More tools and privacy");
+    StyleWebComPopup(*moreTools);
+    auto addMore=[&](QString label,QKeySequence key,auto fn){
+        auto* action=moreTools->addAction(label);
+        if(!key.isEmpty())action->setShortcut(key);
+        connect(action,&QAction::triggered,this,fn);
+        return action;
+    };
+    addMore("Saved sessions",{},[this]{showSessions();});
+    addMore("New workspace",{},[this]{addWorkspace();});
+    addMore("Save current session",{},[this]{saveSession();});
+    addMore("Close duplicate tabs",{},[this]{closeDuplicateTabs();});
+    addMore("Sleep other tabs",{},[this]{sleepOtherTabs();});
+    verticalTabsAction_=addMore("Vertical tabs",QKeySequence("Ctrl+Shift+V"),[this]{toggleVerticalTabs();});
+    verticalTabsAction_->setCheckable(true);
+    addMore("Search engine",{},[this]{chooseSearchProvider();});
+    addMore("Install extension",{},[this]{installExtension();});
+    addMore("Pause/resume ad blocker for this site",{},[this]{toggleAdBlockForSite();});
+    addMore("Privacy manager",{},[this]{showPrivacy();});
+    addMore("Profile backup (full)",{},[this]{exportProfileBackup(true);});
+    addMore("Profile backup (privacy-light)",{},[this]{exportProfileBackup(false);});
+    addMore("Restore profile backup",{},[this]{restoreProfileBackup();});
+    addMore("Reopen closed tab",QKeySequence("Ctrl+Shift+T"),[this]{reopenClosedTab();});
+    addMore("Close tab",QKeySequence::Close,[this]{closeTab(tabs_->currentIndex());});
+    addMore("Check for updates",{},[this]{checkForUpdates();});
+    addMore("Recovery and diagnostics",{},[this]{showRecovery();});
+    addMore("Developer tools",QKeySequence("F12"),[this]{
+        if(auto*v=currentView()){
+            auto* dev=new QWebEngineView(this);dev->setAttribute(Qt::WA_DeleteOnClose);
+            dev->setWindowFlag(Qt::Window);dev->setPage(new QWebEnginePage(runtime_->profile(),dev));
+            v->page()->setDevToolsPage(dev->page());dev->resize(1000,700);dev->show();
+        }
+    });
+
+    AddWebComSection(main,"WebCom");
+    add("Settings",{},[this]{showSettings();});
+    add("Help and getting started",{},[this]{showWelcome();});
+    add("About WebCom",{},[this]{showAbout();});
+    add("Exit",{},[this]{close();});
+}
+
+void BrowserWindow::showProfilePopup(){
+    QMenu popup(this);
+    StyleWebComPopup(popup);
+    const QString display=privateMode_?QStringLiteral("Private session"):Q(profileName_);
+    auto* card=AddWebComProfileCard(&popup,display,
+        privateMode_?QStringLiteral("Incognito  |  Not saved"):QStringLiteral("Local profile  |  On this device"));
+    connect(card,&QPushButton::clicked,this,[this,&popup]{popup.close();showProfiles();});
+    AddWebComSection(&popup,"Profile options");
+    auto* passwords=popup.addAction("Passwords and autofill");
+    auto* settings=popup.addAction("Customize profile settings");
+    AddWebComSection(&popup,"Other WebCom profiles");
+    QMap<QAction*,std::string> profiles;
+    if(!privateMode_)for(const auto& profile:state_.profiles){
+        if(profile.name==profileName_)continue;
+        auto* action=popup.addAction(Q(profile.name));
+        action->setIcon(ProfileAvatarIcon(Q(profile.name)));
+        profiles.insert(action,profile.name);
+    }
+    if(profiles.isEmpty()){auto* empty=popup.addAction("No other profiles yet");empty->setEnabled(false);}
+    AddWebComSection(&popup,"Profiles and privacy");
+    auto* add=popup.addAction("Add WebCom profile");add->setEnabled(!privateMode_&&state_.profiles.size()<32);
+    auto* privateAction=popup.addAction("Open private window");
+    auto* manage=popup.addAction("Manage profiles");
+    auto* backup=popup.addAction("Export profile backup");backup->setEnabled(!privateMode_);
+    auto* restore=popup.addAction("Restore profile backup");restore->setEnabled(!privateMode_);
+    const QPoint anchor=toolbar_->mapToGlobal(QPoint(toolbar_->width()-popup.sizeHint().width(),toolbar_->height()));
+    QAction* selected=popup.exec(anchor);
+    if(!selected)return;
+    if(profiles.contains(selected)){switchProfile(profiles.value(selected));return;}
+    if(selected==passwords){navigateInternal("webcom:passwords");return;}
+    if(selected==settings){showSettings();return;}
+    if(selected==privateAction){openPrivateWindow();return;}
+    if(selected==manage){showProfiles();return;}
+    if(selected==backup){exportProfileBackup(false);return;}
+    if(selected==restore){restoreProfileBackup();return;}
+    if(selected==add){
+        bool ok=false;
+        const QString displayName=QInputDialog::getText(this,"Add WebCom profile","Profile name",
+            QLineEdit::Normal,{},&ok).trimmed();
+        if(!ok)return;
+        const std::string key=S(displayName);
+        if(!IsValidProfileName(key)||std::any_of(state_.profiles.begin(),state_.profiles.end(),
+            [&](const SavedProfile& profile){return Q(profile.name).compare(displayName,Qt::CaseInsensitive)==0;})){
+            QMessageBox::warning(this,"Add profile","Choose a unique valid profile name.");return;
+        }
+        state_.profiles.push_back({key});
+        std::string error;
+        if(!SaveState(root_,state_,&error)){
+            state_.profiles.pop_back();
+            QMessageBox::warning(this,"Add profile",Q(error));return;
+        }
+        switchProfile(key);
+    }
 }
 
 void BrowserWindow::connectProfile(){
@@ -157,6 +439,10 @@ void BrowserWindow::switchProfile(const std::string& name){
     if(!privateMode_)syncStateFromUi();
     releaseWebEngineViews();
     profileName_=name;state_.active_profile=name;
+    if(profileAction_){
+        profileAction_->setText(Q(name).left(1).toUpper());
+        profileAction_->setIcon(ProfileAvatarIcon(Q(name)));
+    }
     runtime_=std::make_unique<ProfileRuntime>(privateMode_?QString():Q(name),appDataPath(),nullptr);connectProfile();reloadProfileData();
     if(privateMode_){workspace_->clear();workspace_->addItem("Private");createTab();return;}
     auto* p=currentSavedProfile();if(!p){state_.profiles.push_back({name});p=&state_.profiles.back();}workspace_->blockSignals(true);workspace_->clear();for(const auto&w:p->workspaces)workspace_->addItem(Q(w.name));workspace_->setCurrentText(Q(p->active_workspace));workspace_->blockSignals(false);verticalTabsAction_->setChecked(p->vertical_tabs);tabs_->setTabPosition(p->vertical_tabs?QTabWidget::West:QTabWidget::North);

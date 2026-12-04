@@ -1,3 +1,13 @@
+## Product menu and profile switcher redesign (Latest-86 source snapshot)
+
+- Redesigned the Windows top-right three-dot menu as a charcoal, rounded action panel: blue default-browser banner, three real native quick-action buttons, profile preview with color avatar, grouped browsing and utility actions, zoom controls, and a pinned footer for Settings, Help, and Exit.
+- Redesigned the Windows profile popup with a larger local-profile identity card, other saved profiles and color badges, private browsing, creation and management, backups, appearance, and deletion. The existing Win32 command handlers, saved data formats, window/profile ownership, and WebView2 flow remain unchanged.
+- Extended only the opted-in top-level Win32 menus via `MenuVisualStyle`/`MenuRowKind`; existing compact popups retain their renderer and behavior. Added native keyboard-accessible buttons and left/right tile navigation, monitor clamping, vertical scrolling, and a fixed utility footer.
+- Redesigned Linux Qt top-right menus using QWidgetAction content, a user avatar, a three-dot toolbar button, styled grouped actions, zoom controls and a separate profile chooser. Low-frequency commands use Find and edit, Capture and save, and More tools and privacy submenus so the root popup fits smaller displays. Existing Qt browser operations are reused. Linux saved profiles can be selected and a new profile created with name validation and save rollback; no Google sync integration is implied.
+- Honest capability mapping: Windows currently uses one native window per saved profile, so the second quick tile is **Profiles**, not a fake New Window action. Linux supports a separate private window. Neither platform's menu claims Google account sync or a guest-profile system.
+- Made Win32's early MSVC compilation gate compile `dark_menu.cpp` as well as the already-gated app source, so strict compiler errors in the new popup renderer fail early.
+- Added source contracts and a manual test checklist in `UI-MENUS.md`. Native MSVC/Qt builds and runtime menu interactions must pass on their respective systems before replacing the last known-working executable. This package changes UI source, not an installed browser binary.
+
 ## Windows MSVC warning-as-error fix and fail-fast native compile gates (Latest-85 source snapshot)
 
 - Corrected an actual Windows MSVC 19.51 `/W4 /WX` failure reported from Latest-84: `Windows/src/native_ui.inl(217): C4189` because an obsolete `failed` local was declared but never read. Removed only the redundant binding; failed-page layout still uses `tab->failed` in the native page discriminator.

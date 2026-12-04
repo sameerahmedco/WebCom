@@ -6217,7 +6217,7 @@ void BrowserApp::Impl::MainMenu() {
     ClientToScreen(owner, &anchor);
     main_menu_active_ = true;
     HWND more_button = GetDlgItem(owner, More);
-    InvalidateRect(more_button, nullptr, FALSE);
+    if (IsWindow(more_button)) InvalidateRect(more_button, nullptr, FALSE);
     struct ClearMain {
         bool& active; HWND button;
         ~ClearMain() { active = false; if (IsWindow(button)) InvalidateRect(button, nullptr, FALSE); }
@@ -6225,61 +6225,81 @@ void BrowserApp::Impl::MainMenu() {
     for (;;) {
         Tab* tab = Active();
         const bool page = tab && tab->web;
-        const bool findable = page || (tab && !tab->web && (tab->url==L"webcom:history" || tab->url==L"webcom:bookmarks"));
+        const bool findable = page || (tab && !tab->web &&
+            (tab->url == L"webcom:history" || tab->url == L"webcom:bookmarks"));
         const bool private_mode = tab && tab->private_mode;
         double zoom = 1.0;
         if (tab && tab->controller) tab->controller->get_ZoomFactor(&zoom);
         const std::wstring percentage = std::to_wstring(static_cast<int>(zoom * 100.0 + 0.5)) + L"%";
         const MenuItem divider{0, L"", L"", L"", false, false, true};
-        std::vector<MenuItem> items{
-            {NewTab, private_mode ? L"New normal tab" : L"New tab", L"Ctrl+T", L"\uE78B"},
-            {OpenFile, L"Open file...", L"Ctrl+O", L"\uE8E5"},
-            {NewProfileWindow, L"Open profile window...", L"Ctrl+N", L"\uE77B"},
-            {PrivateTab, L"New Incognito tab", L"Ctrl+Shift+N", L"incognito"},
-            {ReopenTab, L"Reopen closed tab", L"Ctrl+Shift+T", L"\uE777", true},
-            divider,
-            {ProfilesMenu, private_mode ? L"Incognito" : ProfileDisplayName(profile_name_,&appearance_), L"\u203A",
-                private_mode ? L"incognito" : L"\uE77B", true, false, false, true},
-            {PasswordMenu, L"Passwords", L"\u203A", L"\uE72E"},
-            {Downloads, L"Downloads", L"Ctrl+J", L"\uE896"},
-            {History, L"History", L"Ctrl+H", L"\uE81C"},
-            {BookmarkMenu, L"Bookmarks", L"›", L""},
-            {ExtensionsPage, L"Extensions", L"", L""},
-            {TabList, L"Search tabs...", L"Ctrl+Shift+A", L""},
-            {QuickCommands, L"Quick commands...", L"Ctrl+Shift+P", L"\uE945"},
-            {WorkspaceMenu, L"Workspaces", L"\u203A", L"\uE8B7"},
-            {SessionsManager, L"Saved sessions", L"", L"\uE8B7"},
-            {SaveWorkspaceSession, L"Save current workspace as session...", L"", L"\uE74E", page},
-            {split_tab_id_?CloseSplitView:SplitView, split_tab_id_?L"Close split view":L"Split view", L"", L"\uE8A9", tab && IsWebAddress(tab->url)},
-            {PrivacyManager, L"Privacy manager", L"", L"\uE72E"},
-            {ClearData, L"Delete browsing data...", L"Ctrl+Shift+Del", L"\uE74D"},
-            divider,
-            {ZoomReset, L"Zoom", percentage, L"\uE71E", true, false, false, false,
-                ZoomOut, ZoomIn, FullScreen, page},
-            divider,
-            {ReaderMode, L"Reader mode", L"F9", L"\uE8A7", tab && IsWebAddress(tab->url)},
-            {PrintPage, L"Print...", L"Ctrl+P", L"\uE749", page},
-            {CapturePage, L"Capture screenshot...", L"Ctrl+Shift+S", L"\uE91B", page},
-            {SearchInPage, L"Find in page...", L"Ctrl+F", L"\uE721", findable},
-            {OpenInDefault, L"Open in default browser", L"", L"\uE8A7", tab && IsWebAddress(tab->url)},
-            {DeveloperTools, L"Developer tools", L"F12", L"\uEC7A", page},
-            {MemoryReport, L"Performance", L"Shift+Esc", L"\uE9D9"},
-            divider,
-            {HelpMenu, L"Help", L"›", L""},
-            {WelcomePage, L"Getting started", L"", L""},
-            {SettingsMenu, L"Settings", L"", L""},
-            {Exit, L"Close this window", L"Alt+F4", L"\uE8AC"}
+        std::vector<MenuItem> items;
+        items.reserve(42);
+        auto section = [&](const wchar_t* title) {
+            MenuItem row{0, title};
+            row.kind = MenuRowKind::Section;
+            items.push_back(std::move(row));
         };
+        MenuItem banner{OpenDefaultApps, L"Set WebCom as your default browser", L"", L"\uE774"};
+        banner.kind = MenuRowKind::Banner;
+        items.push_back(std::move(banner));
+        MenuItem quick;
+        quick.kind = MenuRowKind::Tiles;
+        // "New window" is not claimed here: WebCom currently keeps one native
+        // window per local profile. The existing Profiles command stays truthful.
+        quick.tiles = {{NewTab, private_mode ? L"Normal tab" : L"New tab", L"\uE8A5"},
+                       {NewProfileWindow, L"Profiles", L"\uE77B"},
+                       {PrivateTab, L"Incognito", L"incognito"}};
+        items.push_back(std::move(quick));
+
+        section(L"Your WebCom");
+        MenuItem current{ProfilesMenu,
+            private_mode ? L"Incognito" : ProfileDisplayName(profile_name_, &appearance_),
+            private_mode ? L"Private tab  |  Local profile" : L"Local profile  |  Switch or manage", L"\uE77B"};
+        current.kind = MenuRowKind::ProfileCard;
+        current.swatch_rgb = ProfileColor(appearance_, profile_name_);
+        items.push_back(std::move(current));
+        items.push_back({PasswordMenu, L"Passwords and autofill", L"\u203A", L"\uE72E"});
+        items.push_back({History, L"History", L"\u203A", L"\uE81C"});
+        items.push_back({Downloads, L"Downloads", L"Ctrl+J", L"\uE896"});
+        items.push_back({BookmarkMenu, L"Bookmarks", L"\u203A", L"\uE8A4"});
+        items.push_back({TabList, L"Search tabs and groups", L"Ctrl+Shift+A", L"\uE721"});
+        items.push_back({ExtensionsPage, L"Extensions", L"", L"\uE8B7"});
+        items.push_back({ClearData, L"Delete browsing data", L"Ctrl+Shift+Del", L"\uE74D"});
+
+        section(L"Tools and actions");
+        items.push_back({ZoomReset, L"Zoom", percentage, L"\uE71E", true, false, false, false,
+            ZoomOut, ZoomIn, FullScreen, page});
+        items.push_back({PrintPage, L"Print...", L"Ctrl+P", L"\uE749", page});
+        items.push_back({ReaderMode, L"Reader mode", L"F9", L"\uE8A7", tab && IsWebAddress(tab->url)});
+        items.push_back({SearchInPage, L"Find in page", L"Ctrl+F", L"\uE721", findable});
+        items.push_back({CapturePage, L"Capture and save", L"Ctrl+Shift+S", L"\uE91B", page});
+        items.push_back({OpenInDefault, L"Open in default browser", L"", L"\uE8A7", tab && IsWebAddress(tab->url)});
+        items.push_back({QuickCommands, L"More tools", L"Ctrl+Shift+P", L"\uE945"});
+
+        section(L"Workspaces and privacy");
+        items.push_back({WorkspaceMenu, L"Workspaces", L"\u203A", L"\uE8B7"});
+        items.push_back({SessionsManager, L"Saved sessions", L"", L"\uE8B7"});
+        items.push_back({PrivacyManager, L"Privacy manager", L"", L"\uE72E"});
+        items.push_back({MemoryReport, L"Performance", L"Shift+Esc", L"\uE9D9"});
+        items.push_back({DeveloperTools, L"Developer tools", L"F12", L"\uEC7A", page});
+        items.push_back(divider);
+        MenuItem footer;
+        footer.kind = MenuRowKind::Footer;
+        footer.tiles = {{SettingsMenu, L"Settings", L"\uE713"},
+                        {HelpMenu, L"Help", L"\uE897"},
+                        {Exit, L"Exit", L"\uE8AC"}};
+        items.push_back(std::move(footer));
         UINT selected = 0;
         {
             menu_open_ = true;
             struct Reset { bool& value; ~Reset() { value = false; } } reset{menu_open_};
-            selected = ShowDarkMenu(owner, anchor, items, dpi_, 334, true, &palette_,ReducedMotionActive());
+            selected = ShowDarkMenu(owner, anchor, items, dpi_, 374, true,
+                &palette_, ReducedMotionActive(), MenuVisualStyle::Browser);
         }
         if (closing_ || window_ != owner || !IsWindow(owner) || !selected) return;
         Dispatch(selected);
         if (closing_ || window_ != owner || !IsWindow(owner)) return;
-        // Reopen at the same point after zoom so repeated +/- clicks keep working.
+        // Keep the Zoom controls usable for repeated clicks.
         if (selected != ZoomIn && selected != ZoomOut && selected != ZoomReset) return;
     }
 }
@@ -6290,47 +6310,65 @@ void BrowserApp::Impl::ProfileMenu() {
     const HWND owner = window_;
     menu_tab_id_ = 0;
     std::vector<MenuItem> items;
-    items.reserve(state_.profiles.size() + 5);
+    items.reserve(state_.profiles.size() + 24);
+    auto section = [&](const wchar_t* title) {
+        MenuItem row{0, title};
+        row.kind = MenuRowKind::Section;
+        items.push_back(std::move(row));
+    };
+    const std::wstring current_name = ProfileDisplayName(profile_name_, &appearance_);
+    MenuItem current{ProfileManager, current_name, L"Local WebCom profile  |  On this device", L"\uE77B"};
+    current.kind = MenuRowKind::ProfileCard;
+    current.swatch_rgb = ProfileColor(appearance_, profile_name_);
+    items.push_back(std::move(current));
+    section(L"Profile options");
+    items.push_back({PasswordMenu, L"Passwords and autofill", L"\u203A", L"\uE72E"});
+    items.push_back({RenameProfileDisplayNameCmd, L"Customize profile name", L"\u203A", L"\uE8AC"});
+    items.push_back({ProfileColorMenu, L"Profile color", L"\u203A", L"\uE790"});
+    items.push_back({ProfileManager, L"Manage WebCom profiles", L"\u203A", L"\uE713"});
+    section(L"Other WebCom profiles");
+    std::size_t other_profiles = 0;
+    const auto session = session_.lock();
     for (std::size_t i = 0; i < state_.profiles.size(); ++i) {
-        const bool current = state_.profiles[i].name == profile_name_;
-        const auto session=session_.lock();
-        const bool running=session && session->IsProfileOpen(state_.profiles[i].name);
-        const auto appearance=current?appearance_:LoadAppearance(root_,state_.profiles[i].name);
-        const auto display=ProfileDisplayName(state_.profiles[i].name,&appearance);
-        std::wstring detail=current?L"This window":running?L"Open":L"";
-        if(display!=Wide(state_.profiles[i].name)){
-            if(!detail.empty())detail+=L" • ";detail+=L"key "+Wide(state_.profiles[i].name);
-        }
-        items.push_back({ProfileBase + static_cast<UINT>(i), display,
-                         detail, L"\uE77B", true, current, false, current});
-        items.back().swatch_rgb=ProfileColor(appearance,state_.profiles[i].name);
+        if (state_.profiles[i].name == profile_name_) continue;
+        ++other_profiles;
+        const bool running = session && session->IsProfileOpen(state_.profiles[i].name);
+        const auto appearance = LoadAppearance(root_, state_.profiles[i].name);
+        MenuItem profile{ProfileBase + static_cast<UINT>(i),
+            ProfileDisplayName(state_.profiles[i].name, &appearance), running ? L"Open" : L"",
+            L"\uE77B"};
+        profile.swatch_rgb = ProfileColor(appearance, state_.profiles[i].name);
+        items.push_back(std::move(profile));
     }
-    items.push_back({0, L"", L"", L"", false, false, true});
-    items.push_back({ProfileManager, L"Manage profiles", L"", L"\uE713"});
-    items.push_back({AddProfile, L"Add profile...", L"", L"", state_.profiles.size() < 32});
-    items.push_back({RenameProfileDisplayNameCmd,L"Rename display name...",L"Keeps browser data key unchanged",L"\uE8AC"});
-    items.push_back({ProfileColorMenu,L"Profile color",L"›",L""});
-    items.push_back({ExportProfileBackupCmd,L"Export profile backup...",L"Tabs, bookmarks, history, sessions & settings • no passwords/cookies",L"\uE8B5"});
-    items.push_back({RestoreProfileBackupCmd,L"Restore profile backup...",L"Creates a new profile with fresh WebView2 site data",L"\uE8B5"});
-    items.push_back({ExportProfileSetupCmd,L"Export profile setup...",L"Preferences only • no browsing data",L"\uE8B5"});
-    items.push_back({ImportProfileSetupCmd,L"Import profile setup...",L"Applies preferences to this profile",L"\uE8B5"});
-    items.push_back({CreateProfileDesktopShortcutCmd,L"Create desktop shortcut",L"Opens this profile directly",L"\uE8CE"});
-    items.push_back({DeleteCurrentProfileCmd,L"Delete this profile...",L"",L"",state_.profiles.size()>1});
-    items.push_back({PrivateTab, L"New Incognito tab", L"Ctrl+Shift+N", L"incognito"});
+    if (!other_profiles) items.push_back({0, L"No other profiles yet", L"", L"\uE77B", false});
+    section(L"Profile backup and privacy");
+    items.push_back({ExportProfileBackupCmd, L"Export profile backup", L"", L"\uE8B5"});
+    items.push_back({RestoreProfileBackupCmd, L"Restore profile backup", L"", L"\uE8B5"});
+    items.push_back({ExportProfileSetupCmd, L"Export profile settings", L"", L"\uE8B5"});
+    items.push_back({ImportProfileSetupCmd, L"Import profile settings", L"", L"\uE8B5"});
+    items.push_back({CreateProfileDesktopShortcutCmd, L"Create desktop shortcut", L"", L"\uE8CE"});
+    items.push_back({DeleteCurrentProfileCmd, L"Delete this profile...", L"", L"\uE74D", state_.profiles.size() > 1});
     if (auto* tab = Active(); tab && tab->private_mode)
-        items.push_back({PrivateHelp, L"About Incognito", L"", L"\uE897"});
+        items.push_back({PrivateHelp, L"About Incognito", L"", L"incognito"});
+    MenuItem footer;
+    footer.kind = MenuRowKind::Footer;
+    footer.tiles = {{AddProfile, L"Add profile", L"\uE710", state_.profiles.size() < 32},
+                    {PrivateTab, L"Incognito", L"incognito"},
+                    {ProfileManager, L"Manage", L"\uE713"}};
+    items.push_back(std::move(footer));
     RECT client{}; GetClientRect(owner, &client);
     POINT anchor{client.right, fullscreen_ ? D(8) : D(80)};
     ClientToScreen(owner, &anchor);
-    RECT profile{};
+    RECT profile_rect{};
     HWND button = GetDlgItem(owner, Profile);
-    if (button && IsWindowVisible(button) && GetWindowRect(button, &profile))
-        anchor = {profile.right, profile.bottom};
+    if (button && IsWindowVisible(button) && GetWindowRect(button, &profile_rect))
+        anchor = {profile_rect.right, profile_rect.bottom};
     UINT selected = 0;
     {
         menu_open_ = true;
         struct Reset { bool& value; ~Reset() { value = false; } } reset{menu_open_};
-        selected = ShowDarkMenu(owner, anchor, items, dpi_, 334, true, &palette_,ReducedMotionActive());
+        selected = ShowDarkMenu(owner, anchor, items, dpi_, 374, true,
+            &palette_, ReducedMotionActive(), MenuVisualStyle::Profiles);
     }
     if (!closing_ && window_ == owner && IsWindow(owner) && selected) Dispatch(selected);
 }

@@ -13,6 +13,7 @@ b92ef5b6ca2a58a891ec1bbd3881c23d95bfc707dafada5b2acd5e3e776bf451  ./LATEST-82-VA
 c4463faa4a0ed2d151273973a542e7af1b251e1c3d6215aaeab9925e0e868c4f  ./LATEST-83-VALIDATION.md
 9db8e78ad27f68d7b690f877d9369d0022394f7031355f2b3a5a22765a9e1fde  ./LATEST-84-VALIDATION.md
 6a8ecc904a40daf54b0b623235fdf9ee1abb900577d9ea141a00d88127ad92c7  ./LATEST-85-VALIDATION.md
+c97517ebffd0483bff5acb9a1581d3e3d59282c7031f7ee20e818c4b94bb6f32  ./LATEST-86-VALIDATION.md
 219b79f3e073f0bf0e582b547cd85882d1ca3d9df9b42b844488e64c5368837b  ./Linux/CMakeLists.txt
 44e96da2e0512134f557da15b1b64925b3f44b16ab4c5a5ab32c547f164fc4c2  ./Linux/README.md
 59954618f94432121de345a817c690f543a46d5acdc31cd127f0107cdb7a6694  ./Linux/build.sh
@@ -77,7 +78,7 @@ f771beef0d2148424a96a0cc58beae9acfb3e0f985cd711884f9284cd3bd095d  ./Linux/shared
 e4156bbbd89b4cc291b2003030937f1907863d7faef55dcdd9139a4e4a752d9d  ./Linux/shared/src/com_callback.h
 7d57460744009e29325ada45a0f21a6a2875254ceeff09b1aad640a8c0207a6b  ./Linux/shared/src/core.cpp
 c7af3fe6ab0385a07f3575f7e19e8bdde3f344d785fc2dbad68cae84c1372811  ./Linux/shared/src/core.h
-1eb508453b22c66f45d1f95ac63a8682dd44986ada585739c270dd4b9b306a47  ./Linux/shared/src/dark_menu.h
+7ec46759b519b068487710c6271c4f33b131f3f31d3893c7c26d62a6f801b25b  ./Linux/shared/src/dark_menu.h
 e1339e69939248fdb617673519f2593f2a94a5ba16868165852c46da0bf3f803  ./Linux/shared/src/diagnostics_bundle.cpp
 87ba49e8b66214bb99019386e02446daa400719bfcbb523ed77835ff566da831  ./Linux/shared/src/diagnostics_bundle.h
 e47b84a7ea6b8c2d029beee0dbaf214fccc0ac5990a19ee2b831468d6765bf7c  ./Linux/shared/src/diagnostics_model.cpp
@@ -206,8 +207,8 @@ f25b25f5a588121f3f98bbe2dff42d3dffbfb6b329aa2ce2b2fdf15b6cd7ec66  ./Linux/shared
 823bc1d35e75e9e06ca402f0d99dc8843e6a3e26cbcfadc2acf29f6e8bba8e0d  ./Linux/src/adblock_interceptor.h
 baa61a9cae74b7d5abaac833a01067fae5564ceaea582fa08c0cfc574e71daa8  ./Linux/src/browser_page.cpp
 847a2a57e0769720ddb467814cad1e324963bb19b6d012b8636c9ae866cf5a34  ./Linux/src/browser_page.h
-f930b476baa1573fd4666cb80c76ce0bdf5dd99115e50b24798959fc33432955  ./Linux/src/browser_window.cpp
-7070f39862b24c96844854a2845f5d94e53b30f038ec395843a18e5493eeefb6  ./Linux/src/browser_window.h
+e97a5222b7e6b2a81d04a33b37a566cf640872daca648fdaad6ee4a3adc56544  ./Linux/src/browser_window.cpp
+769123a7376dfb77566502fcc12424eb79a7af30bc900ddbe8f5182ee2524861  ./Linux/src/browser_window.h
 6111c1ba2f42517a0386ee322fa921789a596a1068e3ab4d9c9484cf00cefff7  ./Linux/src/download_safety_policy.h
 51b6b5dab895e4c081db438c2ea782520b1550ae1cc3136123e4adc607bea646  ./Linux/src/internal_navigation_policy.h
 ac969cc78d1251441aa99d792fb3acc320d91a20bb3f8d708afb6a9a8701b8ad  ./Linux/src/linux_desktop_integration.cpp
@@ -228,10 +229,11 @@ c84c369304c0dc20d6246e69a05e25499dc8068123e871358a9f006bc5831bc9  ./Linux/tests/
 c8c3910210b2541fa504472b8921723f84145991a296ca741295cf91f392a517  ./Linux/tests/update_signature_tests.cpp
 a41afa22492fc301ef5226179424f0ed22dd7763776c1082829643908b42c90a  ./NATIVE-QA.md
 69168609d8a69ebd7356bdcc1be4b1d264d762ee8aec0434ce4dada02011dc3d  ./PUBLIC-LAUNCH.md
-19ed3974ac76d89ebe7480785564e85376d76d0d2bc8910d58b74b902cce3e1a  ./README.md
-0dc73a2b25cd91063ef48b8bb2d8fbd5ed40001e7ffdef1589226a1da275df65  ./RELEASE-NOTES.md
-4852b147fab965a55c64fded37ddafcae9c1288101acbe8ba9ce60fedbb8a404  ./REPOSITORY-MANIFEST.json
-34f1d8abbf4853f1589c55bfa455d4b0e75e42c93998ebcf18d3a164d5be32b2  ./VERSION
+c0da462f165eb3b683fa6a8b6a0a18c319e1d8cde80deea08bec73d6aa1e0b0e  ./README.md
+52d8ac51cee4319c02ed337755f77eb8fe63950309368c531bba35717c373eb9  ./RELEASE-NOTES.md
+bf15f126cba842c043136325b4eca52ce782c92ca34a210bf09069f167e78c61  ./REPOSITORY-MANIFEST.json
+b5019a23daa2621b0ce5d789cf13778e3ca8d35b391be2cd43b8baf785076f5c  ./UI-MENUS.md
+b92d943c80743051f2750e9396d245813bb5bf6cab26d073a24ef522c26e0a28  ./VERSION
 845c3e89979e9e51d79cd3022db0d21a0a5aafd03df6ca8c6bc7cf1a640bd5c2  ./Windows/.gitattributes
 0698ca513ab018647cc991920e72cdfa8fbec40eabccd6f46055fd75c3727701  ./Windows/.github/ISSUE_TEMPLATE/bug_report.yml
 abe38f70908cfadd69d82cfbd2b627cb2432e325ad511d4f1497308c463ae713  ./Windows/.github/ISSUE_TEMPLATE/feature_request.yml
@@ -240,7 +242,7 @@ bccc6a9f4554d07b1cab437e59a14131a59dface8c0c2f1a4103bb57af374ec2  ./Windows/.git
 a653249a0be6e78056bd8be9fa8622490df23d13ac4ab4d1d80b521a3efc5770  ./Windows/.github/workflows/windows.yml
 e74e6580aabfe46004cb1bb6c3fc662d85da3d63e5a86bd2a98d4d00073f768b  ./Windows/.gitignore
 17a62a7d836703f7a2c3ecff8af136fe267c00234688e232e9875362ccf47acc  ./Windows/BUILDING.md
-19a3b2909c8d51bbc138957500aa83cddfbaf73fea3edee2d035bb36f0cfa1fb  ./Windows/CMakeLists.txt
+e0ec2e00f6cf845a0d2dee5c5adcd873af5bc3dc89ca5f75b9629a510d91401b  ./Windows/CMakeLists.txt
 c70f04da652ac81ee8477ebb13ce4f22102deedda6481911a2d7b6a24e822366  ./Windows/CODE_OF_CONDUCT.md
 58f8212027af2c5e059a3757b8c783724f0ddbf9f13b2596f70521c6275e6f00  ./Windows/CONTRIBUTING.md
 c343bc2f52a627a3e870fc5728fed59b6becf2b423ff2a175a064fa5d7dfb781  ./Windows/HOW_TO_BUILD.md
@@ -277,7 +279,7 @@ c98700ab976d3ad35546d428896c5fd969f0cf30c8363b56aeb288e466d85724  ./Windows/docs
 85a13e3c322354e367f2537af78cea350a33cf458093b49494bb35e344ebb411  ./Windows/docs/UPDATE-INSTALL-SECURITY.md
 21e6c15c74ec65fc247aa89ae92db96e85de8261c5dc30113e0081ec6ed50e62  ./Windows/docs/VALIDATION.md
 d790dd5a4e265919a7fa4c055db996d1f9d79a6ceec9d143b0d6d140aba2b129  ./Windows/docs/WINDOWS-ACCEPTANCE.md
-22d54296adb925feab9e7066afb0cbdda041751e7da62706806910510488a0a0  ./Windows/docs/source-hashes.sha256
+fb470601496166ad5fd251cbdd5e47090a47d2a983965ed65c08c7f9d33a1773  ./Windows/docs/source-hashes.sha256
 09b4ee4ec72f5b7ad840c9b8c324b137ccb8ebbd6922ead3247c0f2ebe3f37b5  ./Windows/extensions/webcom-ad-blocker/manifest.json
 12f385f917d88f160f6c339d4e6f2b7dbcc5851b1848d842f667db299c840c08  ./Windows/extensions/webcom-ad-blocker/network-rules.json
 b5daff203d1d368d165e06d5fd4a998fdb040d35dc36ab6e3660f7aeafde801d  ./Windows/extensions/webcom-ad-blocker/site-config.js
@@ -335,7 +337,7 @@ d37c02ffcd6327c362adb31a49b6fce0e8904e65bc91eaa902fbe74744d86042  ./Windows/src/
 0e3c2d7e606334877d7f8d5bd2d7cb9047a44579af385e9320c553a8ca58833f  ./Windows/src/ad_blocker_preferences.h
 55d095b4e1d06778397adda6f2385339041f361fdc464411479168c0edd0e961  ./Windows/src/annotation_editor.cpp
 5e38413a85ec0664ba91059b01c14b9dc7dc91723e8873ce445a4f76d1c6613c  ./Windows/src/annotation_editor.h
-c850765b2da08660c18b53074caa8ef06ccba5096f2266a9720b838df8bb3585  ./Windows/src/app.cpp
+ddc69000f018755c0e4e1b724869c560d844a73d5945b0c4bd2a74b549c7bc7f  ./Windows/src/app.cpp
 0499e1226ad5b2f2bfc978bc843a6cc182aa5f70499c9870fd2f8003ebee0c8f  ./Windows/src/app.h
 2e4e1cbc8e615274860114431ea7025f12ccd589ca57a5aba6303d90f3e4eca0  ./Windows/src/appearance.cpp
 ea260a60eebf65812cce4cd5354350dc8ab87cae52cb5c30a8ac86717c614247  ./Windows/src/appearance.h
@@ -349,8 +351,8 @@ f771beef0d2148424a96a0cc58beae9acfb3e0f985cd711884f9284cd3bd095d  ./Windows/src/
 e4156bbbd89b4cc291b2003030937f1907863d7faef55dcdd9139a4e4a752d9d  ./Windows/src/com_callback.h
 7d57460744009e29325ada45a0f21a6a2875254ceeff09b1aad640a8c0207a6b  ./Windows/src/core.cpp
 c7af3fe6ab0385a07f3575f7e19e8bdde3f344d785fc2dbad68cae84c1372811  ./Windows/src/core.h
-30118830e42711e311e4af7ef48116593497da1fcf2ddb2c1753559c58ad139a  ./Windows/src/dark_menu.cpp
-1eb508453b22c66f45d1f95ac63a8682dd44986ada585739c270dd4b9b306a47  ./Windows/src/dark_menu.h
+a1d65c5346bb5f72c45996e26630b8c4e0ac80b65628ee29f9f3395739c9c11d  ./Windows/src/dark_menu.cpp
+7ec46759b519b068487710c6271c4f33b131f3f31d3893c7c26d62a6f801b25b  ./Windows/src/dark_menu.h
 e1339e69939248fdb617673519f2593f2a94a5ba16868165852c46da0bf3f803  ./Windows/src/diagnostics_bundle.cpp
 87ba49e8b66214bb99019386e02446daa400719bfcbb523ed77835ff566da831  ./Windows/src/diagnostics_bundle.h
 e47b84a7ea6b8c2d029beee0dbaf214fccc0ac5990a19ee2b831468d6765bf7c  ./Windows/src/diagnostics_model.cpp
@@ -509,6 +511,7 @@ cd5659e83390c21790889fb0ef4440eee5e6e720ce89240a02abf9925cb8e7bc  ./scripts/pack
 2bca5b467950ecd51b88c1560a0de472e89f3eb25091bebefdc320ea2ad4b1f1  ./sync-shared.py
 67e373ca2b9325b78a8900660ec9b647cea57a4a721f6bc6a5e3901d28d1a443  ./tests/test_atomic_profile_state.py
 fcd1b6310db6789a32a6d8eb5625d6a962ff9760eba32c4698a7b7c333ab23d9  ./tests/test_linux_user_exports.py
+1666b66cde6551c45cd6aa551e453e45a0eecdb5c5fe5047c2944e9919144838  ./tests/test_modern_browser_menus.py
 1df90154b07ea54a865d25ba92e92d0f54fd875db9fd35f69d53241dc3421983  ./tests/test_native_ci.py
 bcbfdea4b156bdfbcdcd4bed6b042d26db23a4b29eed2543f38927b44da34eb7  ./tests/test_native_evidence.py
 a35dfd204980a1259085addd5dd1590c391b838070121f54941d0a21b81f1745  ./tests/test_public_source.py

@@ -66,6 +66,7 @@ Keep projects organized, move between profiles, recover tabs, and browse with fe
 
 | Area | Browser features |
 | --- | --- |
+| **Menus and profiles** | Chrome-inspired, charcoal-colored three-dot menu and separate profile switcher with quick actions, grouped tools, profile avatars, and local-profile status |
 | **Browsing** | Address and search bar, back/forward, refresh, New Tab page, search provider choice, find in page, zoom, and Developer Tools |
 | **Tabs** | Search, pin, duplicate, mute, reopen closed, close duplicates, vertical/horizontal layouts, split view, and tab sleeping |
 | **Organization** | Workspaces, saved sessions, recently closed tabs, tab groups, and startup options |
