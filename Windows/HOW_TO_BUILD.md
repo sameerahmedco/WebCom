@@ -54,9 +54,10 @@ The wrapper automatically:
 3. restores and validates the pinned WebView2 SDK;
 4. configures an x64 Release build with CMake + Ninja;
 5. builds and runs the MSVC source preflight;
-6. compiles WebCom and the test targets;
-7. runs CTest unless tests were explicitly skipped;
-8. creates a portable browser folder and ZIP under `dist`.
+6. compiles the **real** `app.cpp` in normal and (when enabled) UI-test modes with `/W4 /WX` as an early error check;
+7. compiles WebCom and the full test targets;
+8. runs CTest unless tests were explicitly skipped;
+9. creates a portable browser folder and ZIP under `dist`.
 
 A successful build produces:
 

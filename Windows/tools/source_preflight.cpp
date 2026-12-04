@@ -1497,7 +1497,7 @@ int main(int argc, char** argv) {
     if (cmake_source.find("webcom_download_history_model_tests") == std::string::npos ||
         cmake_source.find("src/download_history_model.cpp") == std::string::npos)
         findings.push_back({"CMakeLists.txt", 0, "Downloads v2 retention/retry policy must stay covered by portable tests and the native browser target"});
-    for (const auto& [token, message] : std::array<std::pair<std::string_view,std::string_view>,14>{{
+    for (const auto& [token, message] : std::array<std::pair<std::string_view,std::string_view>,16>{{
         {"option(WEBCOM_WARNINGS_AS_ERRORS", "native warning-as-error policy must be an explicit CMake option"},
         {"if(MSVC AND WEBCOM_WARNINGS_AS_ERRORS)", "native MSVC warning failures must be enabled by default but diagnostically switchable"},
         {"$<$<COMPILE_LANGUAGE:CXX>:/WX>", "WebCom native targets must compile project warnings as errors by default"},
@@ -1510,8 +1510,10 @@ int main(int argc, char** argv) {
         {"add_library(webcom_windows_compile_smoke OBJECT", "Windows builds must retain the focused early MSVC compile-smoke target"},
         {"tests/windows_msvc_compile_smoke.cpp", "MSVC compile smoke must compile the historical Win32/startup regression patterns"},
         {"src/annotation_editor.cpp", "MSVC compile smoke must compile the real annotation editor implementation"},
+        {"src/app.cpp)", "MSVC compile smoke must compile the real browser translation unit before the full build"},
+        {"add_library(webcom_windows_ui_compile_smoke OBJECT src/app.cpp)", "the UI-test smoke must compile the browser translation unit with isolated test definitions"},
         {"add_dependencies(WebCom webcom_source_preflight_gate webcom_windows_compile_smoke)", "the production browser target must depend on the early MSVC compile smoke"},
-        {"add_dependencies(webcom_windows_ui_tests webcom_source_preflight_gate webcom_windows_compile_smoke)", "the Windows UI harness must depend on the early MSVC compile smoke"}
+        {"add_dependencies(webcom_windows_ui_tests webcom_source_preflight_gate webcom_windows_compile_smoke webcom_windows_ui_compile_smoke)", "the Windows UI harness must depend on both early MSVC compile checks"}
     }}) {
         ++checks;
         if (cmake_source.find(token) == std::string::npos) findings.push_back({"CMakeLists.txt", 0, std::string(message)});
@@ -1522,7 +1524,7 @@ int main(int argc, char** argv) {
     ++checks;
     if (build_script.find("Test-WindowsAcceptance.ps1") == std::string::npos)
         findings.push_back({"scripts/Build.ps1", 0, "Windows packages must include the acceptance runner used for release sign-off"});
-    for (const auto& [token, message] : std::array<std::pair<std::string_view,std::string_view>,16>{{
+    for (const auto& [token, message] : std::array<std::pair<std::string_view,std::string_view>,17>{{
         {"[switch]$AllowCompilerWarnings", "normal Windows builds must expose an explicit diagnostic-only warning override"},
         {"-DWEBCOM_WARNINGS_AS_ERRORS=$(if ($AllowCompilerWarnings) { 'OFF' } else { 'ON' })", "Build.ps1 must keep /WX enabled unless the diagnostic override is explicit"},
         {"Diagnostic mode: WebCom native /WX is disabled", "warning override must visibly disclose that release warning policy is disabled"},
@@ -1536,9 +1538,10 @@ int main(int argc, char** argv) {
         {"SECURITY.md", "staged Windows packages must carry the public vulnerability-reporting policy"},
         {"PRIVACY.md", "staged Windows packages must carry the public privacy statement"},
         {"Native security hardening:", "BUILD-INFO must record the native process/PE security baseline"},
-        {"Running focused MSVC compile smoke before the full browser build", "Build.ps1 must run the focused compile smoke before the full native build"},
-        {"'--target', 'webcom_windows_compile_smoke'", "Build.ps1 must build the focused Windows compile-smoke target explicitly"},
-        {"MSVC compile smoke: PASSED before the full browser build", "BUILD-INFO must record that the focused MSVC compile smoke passed"}
+        {"Compiling the real browser app.cpp under MSVC /WX before the full build", "Build.ps1 must compile the real browser source before the expensive native build"},
+        {"'--target', 'webcom_windows_compile_smoke'", "Build.ps1 must build the early browser compile-smoke target explicitly"},
+        {"'--target', 'webcom_windows_ui_compile_smoke'", "Build.ps1 must compile the UI-test browser source before the full native build"},
+        {"MSVC compile smoke: PASSED before the full browser build", "BUILD-INFO must record that the early MSVC compile checks passed"}
     }}) {
         ++checks;
         if (build_script.find(token) == std::string::npos) findings.push_back({"scripts/Build.ps1", 0, std::string(message)});

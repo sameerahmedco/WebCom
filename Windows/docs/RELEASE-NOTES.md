@@ -2,6 +2,11 @@
 
 Current machine-readable release version: `3.0.0`.
 
+## MSVC build correctness
+
+- Removed an unused `failed` local in `native_ui.inl` that the production and UI-test `app.cpp` builds rejected with `C4189` under `/WX`.
+- The build now compiles the **full browser translation unit** under both normal and isolated UI-test definitions during early compile smoke, before the larger native build. Source-preflight alone cannot detect all MSVC warnings.
+
 ## Current v3 feature work
 
 - Latest-61/60 cross-platform data portability moves bookmark-import merging into the portable `MergeImportedBookmarks` model helper. Windows import now uses the same duplicate-safe, bounded, deterministic policy as Linux; portable bookmark tests cover existing/imported duplicate URLs, nested folders and the 100-bookmark profile maximum.

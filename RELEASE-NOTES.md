@@ -1,3 +1,12 @@
+## Windows MSVC warning-as-error fix and fail-fast native compile gates (Latest-85 source snapshot)
+
+- Corrected an actual Windows MSVC 19.51 `/W4 /WX` failure reported from Latest-84: `Windows/src/native_ui.inl(217): C4189` because an obsolete `failed` local was declared but never read. Removed only the redundant binding; failed-page layout still uses `tab->failed` in the native page discriminator.
+- Updated `webcom_windows_compile_smoke` to compile the real production `src/app.cpp` before the full browser, not just the small MSVC header fixtures. Added `webcom_windows_ui_compile_smoke` to compile the same translation unit with `WEBCOM_TEST_MODE` before the full UI-test harness. Both early targets use the normal `/W4 /WX` policy and production SDK/include paths.
+- The Windows wrapper runs these early compiler smoke targets before the expensive complete CMake build. An unsupported `-AllowCompilerWarnings` diagnostic override remains explicitly disallowed for public-release acceptance.
+- Added source regression assertions for the specific C4189 failure and the early native compilation wiring. These tests are not substitutes for compiling and running the Windows browser with MSVC.
+- The redesigned public-facing GitHub READMEs remain product-first and free from snapshot/version labels; the updater's machine-readable internal version remains unchanged at `3.0.0`.
+- **Native status:** The supplied Latest-84 Windows build log demonstrates a real MSVC compilation failure. Latest-85 cannot be labeled native-build-passed until an actual Windows/MSVC rebuild succeeds. Linux Qt native testing is also pending.
+
 ## Native Windows build corrections and GitHub homepage redesign (Latest-84 source snapshot)
 
 - Fixed the native MSVC build errors reported in the supplied Windows log: mutability of accessibility label lookup, UTF-8/wide-string permission labels, stale update-command enum, Quick Commands detail conversion, tab-search call signature, Win32 accessibility `LONG`/`DWORD` signedness, multiple invalid multiline C++ string literals, and update-retry variable shadowing under `/WX`.

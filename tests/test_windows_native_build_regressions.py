@@ -43,6 +43,22 @@ class ReportedMSVCCompilerFailures(unittest.TestCase):
         self.assertEqual(APP.count('const auto background_retry_remaining=UpdateRetryRemainingSeconds('), 2)
         self.assertIn('const auto retry_remaining = UpdateRetryRemainingNow();', APP)
 
+    def test_failed_page_layout_does_not_declare_unused_failed_variable(self):
+        # Real MSVC /W4 /WX failure, reported 2026-12-04: C4189 at native_ui.inl:217.
+        self.assertNotIn('const bool failed=tab && tab->failed && !tab->web && !IsHome(tab->url);', UI)
+        self.assertIn('tab->failed?4:3;', UI)  # failed-page branch remains functional
+
+    def test_msbuild_smokes_compile_full_app_in_both_modes_before_full_build(self):
+        cmake = (ROOT / 'Windows/CMakeLists.txt').read_text(encoding='utf-8')
+        build = (ROOT / 'Windows/scripts/Build.ps1').read_text(encoding='utf-8')
+        prod = cmake.split('add_library(webcom_windows_compile_smoke OBJECT', 1)[1].split(')', 1)[0]
+        self.assertIn('src/app.cpp', prod)
+        self.assertIn('add_library(webcom_windows_ui_compile_smoke OBJECT src/app.cpp)', cmake)
+        self.assertIn('UNICODE _UNICODE NOMINMAX WEBCOM_TEST_MODE', cmake)
+        self.assertIn('webcom_windows_ui_compile_smoke', build)
+        self.assertLess(build.index("'--target', 'webcom_windows_ui_compile_smoke'"),
+                        build.index("Invoke-Checked $cmakePath @('--build', $buildDirectory, '--parallel')"))
+
     def test_github_landing_page_is_product_facing_not_a_build_number_changelog(self):
         self.assertIn('<h1 align="center">WebCom</h1>', README)
         self.assertNotIn('Latest-', README)

@@ -214,7 +214,6 @@ void BrowserApp::Impl::Layout() {
             private_scroll_=std::clamp(private_scroll_,0,std::max(0,D(private_layout.extent)-static_cast<int>(content.bottom-content.top)));
         } else private_scroll_=0;
         const bool home=native_home && !tab->private_mode;
-        const bool failed=tab && tab->failed && !tab->web && !IsHome(tab->url);
         const auto home_layout=MakeChromeHomeLayout(content_width_dip,dip_height);
         const int left=content.left+D(home_layout.search_left),top=content.top+D(home_layout.search_top);
         cache.home_search_rect=home?RECT{left,top,left+D(home_layout.search_width),top+D(52)}:RECT{};

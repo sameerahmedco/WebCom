@@ -619,11 +619,13 @@ if(WEBCOM_BUILD_APP)
             COMMENT "Copying the WebView2 runtime loader and bundled ad blocker")
     endfunction()
 
-    # Compile the historically fragile Win32/GDI+/startup-profile code before
-    # the full browser target so MSVC regressions fail early with a focused target.
+    # Compile the real browser translation unit during the early /W4 /WX gate.
+    # Source-only preflight cannot find MSVC diagnostics such as C4189; checking
+    # app.cpp here avoids discovering them after 100+ other build steps.
     add_library(webcom_windows_compile_smoke OBJECT
         tests/windows_msvc_compile_smoke.cpp
-        src/annotation_editor.cpp)
+        src/annotation_editor.cpp
+        src/app.cpp)
     target_compile_features(webcom_windows_compile_smoke PRIVATE cxx_std_20)
     set_target_properties(webcom_windows_compile_smoke PROPERTIES CXX_EXTENSIONS OFF)
     target_include_directories(webcom_windows_compile_smoke PRIVATE
@@ -641,6 +643,28 @@ if(WEBCOM_BUILD_APP)
     endif()
     add_dependencies(webcom_windows_compile_smoke webcom_source_preflight_gate)
 
+    # Compile again under WEBCOM_TEST_MODE before the full build. Its code paths
+    # differ from the production browser, and both must pass /WX independently.
+    if(BUILD_TESTING AND WEBCOM_BUILD_UI_TESTS)
+        add_library(webcom_windows_ui_compile_smoke OBJECT src/app.cpp)
+        target_compile_features(webcom_windows_ui_compile_smoke PRIVATE cxx_std_20)
+        set_target_properties(webcom_windows_ui_compile_smoke PROPERTIES CXX_EXTENSIONS OFF)
+        target_include_directories(webcom_windows_ui_compile_smoke PRIVATE
+            "${WEBVIEW2_SDK_DIR}/build/native/include"
+            "${CMAKE_CURRENT_SOURCE_DIR}/src"
+            "${CMAKE_CURRENT_SOURCE_DIR}/resources"
+            "${CMAKE_CURRENT_BINARY_DIR}/generated")
+        target_compile_definitions(webcom_windows_ui_compile_smoke PRIVATE
+            UNICODE _UNICODE NOMINMAX WEBCOM_TEST_MODE
+            WINVER=0x0A00 _WIN32_WINNT=0x0A00)
+        target_compile_options(webcom_windows_ui_compile_smoke PRIVATE
+            "$<$<COMPILE_LANGUAGE:CXX>:/W4;/permissive-;/utf-8;/EHsc;/GS;/guard:cf;/external:anglebrackets;/external:W0>")
+        if(MSVC AND WEBCOM_WARNINGS_AS_ERRORS)
+            target_compile_options(webcom_windows_ui_compile_smoke PRIVATE "$<$<COMPILE_LANGUAGE:CXX>:/WX>")
+        endif()
+        add_dependencies(webcom_windows_ui_compile_smoke webcom_source_preflight_gate)
+    endif()
+
     add_executable(WebCom WIN32 src/main.cpp ${WEBCOM_NATIVE_SOURCES})
     add_dependencies(WebCom webcom_source_preflight_gate webcom_windows_compile_smoke)
     webcom_configure_native_target(WebCom)
@@ -649,7 +673,7 @@ if(WEBCOM_BUILD_APP)
         # A separate app.cpp compilation keeps the isolated-root test hook out
         # of the production executable; no production main.cpp is linked here.
         add_executable(webcom_windows_ui_tests tests/windows_ui_tests.cpp ${WEBCOM_NATIVE_SOURCES})
-        add_dependencies(webcom_windows_ui_tests webcom_source_preflight_gate webcom_windows_compile_smoke)
+        add_dependencies(webcom_windows_ui_tests webcom_source_preflight_gate webcom_windows_compile_smoke webcom_windows_ui_compile_smoke)
         set_target_properties(webcom_windows_ui_tests PROPERTIES OUTPUT_NAME "WebCom-ui-tests")
         webcom_configure_native_target(webcom_windows_ui_tests)
         target_compile_definitions(webcom_windows_ui_tests PRIVATE WEBCOM_TEST_MODE)

@@ -123,8 +123,12 @@ try {
     }
     Invoke-Checked $preflightExecutable @($repositoryRoot)
 
-    Write-Host 'Running focused MSVC compile smoke before the full browser build...'
+    Write-Host 'Compiling the real browser app.cpp under MSVC /WX before the full build...'
     Invoke-Checked $cmakePath @('--build', $buildDirectory, '--target', 'webcom_windows_compile_smoke', '--parallel')
+    if (-not $SkipUiTests) {
+        Write-Host 'Compiling the isolated UI-test app.cpp under MSVC /WX before the full build...'
+        Invoke-Checked $cmakePath @('--build', $buildDirectory, '--target', 'webcom_windows_ui_compile_smoke', '--parallel')
+    }
 
     Invoke-Checked $cmakePath @('--build', $buildDirectory, '--parallel')
 
